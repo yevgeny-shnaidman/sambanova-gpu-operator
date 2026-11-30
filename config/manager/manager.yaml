@@ -61,8 +61,7 @@ spec:
       - command:
         - /manager
         args:
-          - --leader-elect
-          - --health-probe-bind-address=:8081
+          - --config=/controller_manager_config.yaml
         image: controller:latest
         name: manager
         ports: []
@@ -92,7 +91,14 @@ spec:
           requests:
             cpu: 10m
             memory: 64Mi
-        volumeMounts: []
-      volumes: []
+        volumeMounts:
+        - name: manager-config
+          mountPath: /controller_manager_config.yaml
+          subPath: controller_manager_config.yaml
+          readOnly: true
+      volumes:
+      - name: manager-config
+        configMap:
+          name: manager-config
       serviceAccountName: controller-manager
       terminationGracePeriodSeconds: 10

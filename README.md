@@ -11,6 +11,7 @@
 - docker version 17.03+.
 - kubectl version v1.11.3+.
 - Access to a Kubernetes v1.11.3+ cluster.
+- Node Feature Discovery installed with a namespaced `NodeFeatureRule` CRD and PCI discovery enabled.
 
 ### To Deploy on the cluster
 **Build and push your image to the location specified by `IMG`:**
@@ -34,6 +35,15 @@ make install
 ```sh
 make deploy IMG=<some-registry>/sambanova-gpu-operator:tag
 ```
+
+Manager settings are read from `config/manager/controller_manager_config.yaml`.
+Kustomize generates a ConfigMap from this file, mounts it at
+`/controller_manager_config.yaml`, and passes that path to the operator through
+`--config`. It configures health probes on `:8081`, metrics on
+`127.0.0.1:8080`, and leader election. Metrics are available only inside the pod;
+the default deployment does not expose a metrics Service. After editing the
+configuration, run `make deploy` again. The ConfigMap name includes a content
+hash, so configuration changes trigger a rollout.
 
 > **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
 privileges or be logged in as admin.
@@ -65,6 +75,20 @@ make uninstall
 ```sh
 make undeploy
 ```
+
+## Node Feature Discovery
+
+`make deploy` includes `config/nfd` through the default Kustomize overlay, creating
+the `sambanova-gpu-operator-gpu-label-nfd-rule` NodeFeatureRule in the
+`sambanova-gpu-operator` namespace. It sets
+`feature.node.kubernetes.io/sambanova-gpu=true` on nodes with a PCI device whose
+vendor is `1e0d` (SambaNova Systems) and device is `0005`. Both attributes must
+match the same device. The rule
+matches any hardware revision, including `f1`, because NFD's standard PCI
+features do not expose the revision.
+
+This deployment uses the namespaced NodeFeatureRule API installed in the target
+cluster. `make undeploy` removes the rule as well as the operator deployment.
 
 ## SND application
 

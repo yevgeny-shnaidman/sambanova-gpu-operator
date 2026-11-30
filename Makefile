@@ -154,12 +154,12 @@ KUSTOMIZE_CONFIG_DEFAULT ?= config/default
 KUSTOMIZE_CONFIG_HUB_DEFAULT ?= config/default-hub
 
 .PHONY: deploy
-deploy: manifests kustomize ## Deploy controller to the K8s cluster specified in ~/.kube/config.
+deploy: manifests kustomize ## Deploy the NFD rule and controller to the configured K8s cluster.
 	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
 	kubectl apply -k $(KUSTOMIZE_CONFIG_DEFAULT)
 
 .PHONY: undeploy
-undeploy: ## Undeploy controller from the K8s cluster specified in ~/.kube/config. Call with ignore-not-found=true to ignore resource not found errors during deletion.
+undeploy: ## Remove the NFD rule and controller. Call with ignore-not-found=true to ignore missing resources.
 	kubectl delete -k $(KUSTOMIZE_CONFIG_DEFAULT) --ignore-not-found=$(ignore-not-found)
 
 CONTROLLER_GEN = $(shell pwd)/bin/controller-gen
@@ -177,11 +177,10 @@ mockgen: ## Install mockgen locally.
 	GOBIN=$(PROJECT_DIR)/bin go install go.uber.org/mock/mockgen@v0.6.0
 
 KUSTOMIZE = $(shell pwd)/bin/kustomize
+KUSTOMIZE_VERSION ?= v5.7.1
 .PHONY: kustomize
 kustomize: ## Download kustomize locally if necessary.
-	@if [ ! -f ${KUSTOMIZE} ]; then \
-		BINDIR=$(shell pwd)/bin ./hack/download-kustomize; \
-	fi
+	$(call go-get-tool,$(KUSTOMIZE),sigs.k8s.io/kustomize/kustomize/v5@$(KUSTOMIZE_VERSION))
 
 
 # go-get-tool will 'go install' any package $2 and install it to $1.

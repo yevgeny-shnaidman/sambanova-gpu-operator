@@ -8,13 +8,10 @@ spec:
     container:
       imagePullPolicy: Always
       modprobe:
-        moduleName: testgpu
-        firmwarePath: testFirmwareDir/updates
+        moduleName: rdu_sn50
       kernelMappings:
         - regexp: "^.+$"
           containerImage: driversImage
-          inTreeModulesToRemove:
-          - testgpu
           build:
             buildArgs:
               - name: DRIVERS_VERSION

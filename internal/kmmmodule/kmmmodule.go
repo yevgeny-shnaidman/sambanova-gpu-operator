@@ -32,7 +32,7 @@ import (
 
 const (
 	nodeVarLibFirmwarePath      = "/var/lib/firmware"
-	gpuDriverModuleName         = "testgpu"
+	gpuDriverModuleName         = "rdu_sn50"
 	imageFirmwarePath           = "testFirmwareDir/updates"
 	defaultDriversImageTemplate = "image-registry.openshift-image-registry.svc:5000/$MOD_NAMESPACE/sambanova_gpu_kmm_modules:%s-$KERNEL_VERSION"
 )
@@ -80,19 +80,17 @@ func (km *kmmModule) SetKMMModuleAsDesired(mod *kmmv1beta1.Module, devConfig *sa
 }
 
 func setKMMModuleLoader(mod *kmmv1beta1.Module, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	driversImage := devConfig.Spec.DriversImage + "-$KERNEL_VERSION"
+	driversImage := devConfig.Spec.DriversImage + ":$KERNEL_VERSION"
 
 	mod.Spec.ModuleLoader = &kmmv1beta1.ModuleLoaderSpec{
 		Container: kmmv1beta1.ModuleLoaderContainerSpec{
 			Modprobe: kmmv1beta1.ModprobeSpec{
 				ModuleName:   gpuDriverModuleName,
-				FirmwarePath: imageFirmwarePath,
 			},
 			KernelMappings: []kmmv1beta1.KernelMapping{
 				{
 					Regexp:                "^.+$",
 					ContainerImage:        driversImage,
-					InTreeModulesToRemove: []string{gpuDriverModuleName},
 
 					Build: &kmmv1beta1.Build{
 						DockerfileConfigMap: &v1.LocalObjectReference{

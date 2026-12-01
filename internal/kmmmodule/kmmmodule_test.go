@@ -45,7 +45,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		}
 		input := sambanovav1alpha1.DeviceConfig{
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
-				DriversImage: "some image:tag",
+				DriversImage: "registry.example.com/sambanova/drivers",
 			},
 		}
 
@@ -60,7 +60,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		fmt.Printf("<%s>\n", expectedMod.Spec.ModuleLoader.Container.Modprobe.ModuleName)
 		Expect(len(expectedMod.Spec.ModuleLoader.Container.KernelMappings)).To(Equal(1))
 
-		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "some image:tag-$KERNEL_VERSION"
+		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com/sambanova/drivers:$KERNEL_VERSION"
 
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.DockerfileConfigMap.Name = "dockerfile-" + input.Name
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.BuildArgs[0].Value = input.Spec.DriverVersion
@@ -87,7 +87,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		input := sambanovav1alpha1.DeviceConfig{
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
 				UseInTreeDrivers: false,
-				DriversImage:     "some driver image",
+				DriversImage:     "registry.example.com:5000/sambanova/drivers",
 				DriverVersion:    "some driver version",
 				Selector:         map[string]string{"some label": "some label value"},
 				ImageRepoSecret:  &v1.LocalObjectReference{Name: "image repo secret name"},
@@ -106,7 +106,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		Expect(len(expectedMod.Spec.ModuleLoader.Container.KernelMappings)).To(Equal(1))
 
 		expectedMod.Spec.ModuleLoader.Container.Version = input.Spec.DriverVersion
-		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = input.Spec.DriversImage + "-$KERNEL_VERSION"
+		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com:5000/sambanova/drivers:$KERNEL_VERSION"
 
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.DockerfileConfigMap.Name = "dockerfile-" + input.Name
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.BuildArgs[0].Value = "some driver version"

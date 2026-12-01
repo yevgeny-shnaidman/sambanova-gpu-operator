@@ -9,6 +9,9 @@ resources:
 - kmm_module_loader_service_account.yaml
 - kmm_module_loader_cluster_role.yaml
 - kmm_module_loader_role_binding.yaml
+- snd_service_account.yaml
+- snd_cluster_role.yaml
+- snd_scc_role_binding.yaml
 - role.yaml
 - role_binding.yaml
 - leader_election_role.yaml

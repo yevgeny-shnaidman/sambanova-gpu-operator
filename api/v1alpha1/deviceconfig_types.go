@@ -39,12 +39,13 @@ type DeviceConfigSpec struct {
 	DriverVersion string `json:"driverVersion,omitempty"`
 
 	// device plugin image
-	// +optional
-	DevicePluginImage string `json:"devicePluginImage,omitempty"`
+	DevicePluginImage string `json:"devicePluginImage"`
 
 	// SNDImage is the image whose default entrypoint starts the SND application.
-	// +optional
-	SNDImage string `json:"sndImage,omitempty"`
+	SNDImage string `json:"sndImage"`
+
+	// kshim image
+	KshimImage string `json:"kshimImage"`
 
 	// pull secrets used for pull/setting images used by operator
 	// +optional

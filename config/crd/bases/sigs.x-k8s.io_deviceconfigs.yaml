@@ -66,6 +66,9 @@ spec:
                     type: string
                 type: object
                 x-kubernetes-map-type: atomic
+              kshimImage:
+                description: kshim image
+                type: string
               selector:
                 additionalProperties:
                   type: string
@@ -79,6 +82,10 @@ spec:
               useInTreeDrivers:
                 description: if the in-tree driver should be used instead of OOT drivers
                 type: boolean
+            required:
+            - devicePluginImage
+            - kshimImage
+            - sndImage
             type: object
           status:
             description: ModuleStatus defines the observed state of Module.

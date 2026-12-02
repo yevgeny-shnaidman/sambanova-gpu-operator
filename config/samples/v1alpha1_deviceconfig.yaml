@@ -7,4 +7,5 @@ metadata:
   name: deviceconfig-sample
 spec:
   devicePluginImage: quay.io/yshnaidm/sm-device-plugin
+  kshimImage: quay.io/yshnaidm/sm-kshim
   sndImage: quay.io/yshnaidm/sm-snd

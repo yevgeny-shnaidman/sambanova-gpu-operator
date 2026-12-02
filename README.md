@@ -52,7 +52,7 @@ privileges or be logged in as admin.
 You can apply the samples (examples) from the config/sample:
 
 ```sh
-kubectl apply -k config/samples/
+kubectl apply -n sambanova-gpu-operator -k config/samples/
 ```
 
 >**NOTE**: Ensure that the samples has default values to test it out.
@@ -61,7 +61,7 @@ kubectl apply -k config/samples/
 **Delete the instances (CRs) from the cluster:**
 
 ```sh
-kubectl delete -k config/samples/
+kubectl delete -n sambanova-gpu-operator -k config/samples/
 ```
 
 **Delete the APIs(CRDs) from the cluster:**
@@ -98,14 +98,28 @@ KMM Module's `kmm.node.kubernetes.io/<namespace>.<deviceconfig-name>.ready` labe
 KMM adds this label once the kernel module is ready and removes it when it is no
 longer ready.
 
-The default SND image is `quay.io/yshnaidm/sm-snd`; override it with `spec.sndImage`.
-The image's default entrypoint must start SND. `spec.imageRepoSecret`, when set,
-is also used to pull the SND image.
+The init container copies `libkshim_core.so` from
+`/opt/sambaflow/runtime/kshim_intfc/lib` to the node's
+`/var/opt/sambaflow/runtime/kshim_intfc/lib` directory before SND starts.
+SND mounts that directory at `/opt/sambaflow/runtime/kshim_intfc/lib` and uses
+it as `LD_LIBRARY_PATH`.
 
-SND runs privileged and mounts the node's existing `/var/sm` directory at
-`/opt/sambaflow/runtime/kshim_intfc/lib`, which is also its `LD_LIBRARY_PATH`.
-The namespace and service account must permit privileged pods, host networking,
-and hostPath volumes (for example through an appropriate SCC on OpenShift).
+Set `spec.kshimImage` for the init container and `spec.sndImage` for the main
+container. DeviceConfig requires both fields. The main image's default entrypoint
+must start SND. `spec.imageRepoSecret`, when set, applies to both images.
+
+The main SND container requests one 1 GiB HugeTLB page for DMA. On each SND
+worker, set `default_hugepagesz=1G` and preallocate a 1 GiB page on the NUMA node
+SND uses for startup. The worker must advertise `hugepages-1Gi` as allocatable
+before the pod can schedule.
+
+The default installation creates the `sambanova-gpu-operator-snd` service account
+and binds it to the `sambanova-gpu-operator-snd` ClusterRole in the operator
+namespace. The role grants use of the OpenShift `privileged` SCC, which permits
+host networking, host ports, hostPath volumes, and privileged containers.
+For DeviceConfigs in other namespaces, an administrator must create the same
+service account there and bind it to the SND ClusterRole with a RoleBinding in
+that namespace.
 
 SND uses host networking because it serves SNML gRPC on `127.0.0.1:50053`.
 Client pods must run on the same node with `hostNetwork: true` and should set

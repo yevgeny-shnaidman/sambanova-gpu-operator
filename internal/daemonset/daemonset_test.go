@@ -6,6 +6,7 @@ import (
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -25,23 +26,26 @@ var _ = Describe("SetSNDDaemonSetAsDesired", func() {
 		Expect(sambanovav1alpha1.AddToScheme(scheme)).To(Succeed())
 		config = &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "accelerators", Namespace: "operator", UID: types.UID("config-uid")},
+			Spec: sambanovav1alpha1.DeviceConfigSpec{
+				SNDImage:   "registry.example.com/snd:v2",
+				KshimImage: "registry.example.com/kshim:v3",
+			},
 		}
 		ds = &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "snd-accelerators", Namespace: config.Namespace}}
 		handler = NewDaemonSet(scheme)
 	})
 
-	DescribeTable("uses the configured image and its default entrypoint", func(image, expectedImage string) {
-		config.Spec.SNDImage = image
+	It("uses the configured images and the SND image's default entrypoint", func() {
 		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
-		Expect(ds.Spec.Template.Spec.Containers).To(HaveLen(1))
-		snd := ds.Spec.Template.Spec.Containers[0]
-		Expect(snd.Image).To(Equal(expectedImage))
+		pod := ds.Spec.Template.Spec
+		Expect(pod.InitContainers).To(HaveLen(1))
+		Expect(pod.InitContainers[0].Image).To(Equal(config.Spec.KshimImage))
+		Expect(pod.Containers).To(HaveLen(1))
+		snd := pod.Containers[0]
+		Expect(snd.Image).To(Equal(config.Spec.SNDImage))
 		Expect(snd.Command).To(BeEmpty())
 		Expect(snd.Args).To(BeEmpty())
-	},
-		Entry("default image", "", "quay.io/yshnaidm/sm-snd"),
-		Entry("custom image", "registry.example.com/snd:v2", "registry.example.com/snd:v2"),
-	)
+	})
 
 	DescribeTable("selects nodes with the corresponding KMM ready label", func(nodeLabels labels.Set, matches bool) {
 		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
@@ -62,19 +66,29 @@ var _ = Describe("SetSNDDaemonSetAsDesired", func() {
 		Expect(selector.Matches(labels.Set(ds.Spec.Template.Labels))).To(BeTrue())
 	})
 
-	It("runs privileged with the host library directory and LD_LIBRARY_PATH", func() {
+	It("installs the KShim library on the node before starting SND with that directory", func() {
 		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
 		pod := ds.Spec.Template.Spec
+		Expect(pod.InitContainers).To(HaveLen(1))
 		Expect(pod.Containers).To(HaveLen(1))
+		Expect(pod.Volumes).To(HaveLen(1))
+
+		volume := pod.Volumes[0]
+		Expect(volume.HostPath).NotTo(BeNil())
+		Expect(volume.HostPath.Path).To(Equal("/var/opt/sambaflow/runtime/kshim_intfc/lib"))
+		Expect(volume.HostPath.Type).To(HaveValue(Equal(corev1.HostPathDirectoryOrCreate)))
+
+		init := pod.InitContainers[0]
+		Expect(init.Command).To(Equal([]string{"/bin/cp"}))
+		Expect(init.Args).To(Equal([]string{"/opt/sambaflow/runtime/kshim_intfc/lib/libkshim_core.so", "/host-kshim-intfc/"}))
+		Expect(init.VolumeMounts).To(Equal([]corev1.VolumeMount{{Name: volume.Name, MountPath: "/host-kshim-intfc"}}))
+		Expect(init.SecurityContext.Privileged).To(HaveValue(BeTrue()))
+		Expect(init.SecurityContext.RunAsUser).To(HaveValue(BeZero()))
+
 		snd := pod.Containers[0]
 		Expect(snd.SecurityContext.Privileged).To(HaveValue(BeTrue()))
 		Expect(snd.Env).To(ContainElement(corev1.EnvVar{Name: "LD_LIBRARY_PATH", Value: "/opt/sambaflow/runtime/kshim_intfc/lib"}))
-		Expect(snd.VolumeMounts).To(HaveLen(1))
-		Expect(snd.VolumeMounts[0].MountPath).To(Equal("/opt/sambaflow/runtime/kshim_intfc/lib"))
-		Expect(pod.Volumes).To(HaveLen(1))
-		Expect(pod.Volumes[0].Name).To(Equal(snd.VolumeMounts[0].Name))
-		Expect(pod.Volumes[0].HostPath.Path).To(Equal("/var/sm"))
-		Expect(pod.Volumes[0].HostPath.Type).To(HaveValue(Equal(corev1.HostPathDirectory)))
+		Expect(snd.VolumeMounts).To(Equal([]corev1.VolumeMount{{Name: volume.Name, MountPath: "/opt/sambaflow/runtime/kshim_intfc/lib"}}))
 	})
 
 	It("shares the host network for SNML gRPC with cluster DNS", func() {
@@ -84,6 +98,28 @@ var _ = Describe("SetSNDDaemonSetAsDesired", func() {
 		Expect(pod.DNSPolicy).To(Equal(corev1.DNSClusterFirstWithHostNet))
 		Expect(pod.Containers).To(HaveLen(1))
 		Expect(pod.Containers[0].Ports).To(ContainElement(corev1.ContainerPort{Name: "snml", ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}))
+	})
+
+	It("uses the dedicated SND service account", func() {
+		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
+		Expect(ds.Spec.Template.Spec.ServiceAccountName).To(Equal("sambanova-gpu-operator-snd"))
+	})
+
+	It("reserves one 1 GiB huge page for SND", func() {
+		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
+		pod := ds.Spec.Template.Spec
+		Expect(pod.Containers).To(HaveLen(1))
+		Expect(pod.InitContainers).To(HaveLen(1))
+
+		hugePages := corev1.ResourceName("hugepages-1Gi")
+		snd := pod.Containers[0].Resources
+		Expect(snd.Requests).To(HaveKeyWithValue(hugePages, resource.MustParse("1Gi")))
+		Expect(snd.Limits).To(HaveKeyWithValue(hugePages, resource.MustParse("1Gi")))
+		Expect(snd.Requests).To(HaveKeyWithValue(corev1.ResourceCPU, resource.MustParse("10m")))
+
+		init := pod.InitContainers[0].Resources
+		Expect(init.Requests).NotTo(HaveKey(hugePages))
+		Expect(init.Limits).NotTo(HaveKey(hugePages))
 	})
 
 	It("adds and removes the configured image pull secret", func() {
@@ -110,6 +146,8 @@ var _ = Describe("SetDevicePluginDaemonSetAsDesired", func() {
 		config = &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "accelerators", Namespace: "operator", UID: types.UID("config-uid")},
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
+				SNDImage:          "registry.example.com/snd:v2",
+				KshimImage:        "registry.example.com/kshim:v3",
 				DevicePluginImage: "registry.example.com/sambanova-device-plugin:v2",
 				DriverVersion:     "2.0",
 				ImageRepoSecret:   &corev1.LocalObjectReference{Name: "pull-secret"},

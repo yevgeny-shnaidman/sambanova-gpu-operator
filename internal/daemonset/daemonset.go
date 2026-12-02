@@ -8,6 +8,7 @@ import (
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/utils/ptr"
@@ -15,8 +16,11 @@ import (
 )
 
 const (
-	libraryPath     = "/opt/sambaflow/runtime/kshim_intfc/lib"
-	defaultSNDImage = "quay.io/yshnaidm/sm-snd"
+	sndServiceAccount  = "sambanova-gpu-operator-snd"
+	kshimVolumeName    = "kshim-intfc"
+	kshimHostPath      = "/var/opt/sambaflow/runtime/kshim_intfc/lib"
+	kshimRuntimePath   = "/opt/sambaflow/runtime/kshim_intfc/lib"
+	kshimInitMountPath = "/host-kshim-intfc"
 
 	defaultDevicePluginImage       = "quay.io/yshnaidm/sm-device-plugin"
 	devicePluginServiceAccount     = "sambanova-gpu-operator-kmm-device-plugin"
@@ -39,42 +43,61 @@ func NewDaemonSet(scheme *runtime.Scheme) DaemonSetAPI {
 }
 
 func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	image := devConfig.Spec.SNDImage
-	if image == "" {
-		image = defaultSNDImage
-	}
-
 	labels := map[string]string{"app.kubernetes.io/name": "snd", "app.kubernetes.io/instance": devConfig.Name}
 	ds.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
 	ds.Spec.Template.Labels = labels
-	ds.Spec.Template.Spec.NodeSelector = map[string]string{
+	pod := &ds.Spec.Template.Spec
+	pod.NodeSelector = map[string]string{
 		kmmlabels.GetKernelModuleReadyNodeLabel(devConfig.Namespace, devConfig.Name): "",
 	}
 	// SND binds to loopback; host-networked clients on this node share it.
-	ds.Spec.Template.Spec.HostNetwork = true
-	ds.Spec.Template.Spec.DNSPolicy = corev1.DNSClusterFirstWithHostNet
-	ds.Spec.Template.Spec.Containers = []corev1.Container{
+	pod.HostNetwork = true
+	pod.DNSPolicy = corev1.DNSClusterFirstWithHostNet
+	pod.ServiceAccountName = sndServiceAccount
+	pod.InitContainers = []corev1.Container{{
+		Name:                     "install-kshim",
+		Image:                    devConfig.Spec.KshimImage,
+		ImagePullPolicy:          corev1.PullAlways,
+		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
+		TerminationMessagePolicy: corev1.TerminationMessageReadFile,
+		SecurityContext:          &corev1.SecurityContext{Privileged: ptr.To(true), RunAsUser: ptr.To[int64](0)},
+		Command:                  []string{"/bin/cp"},
+		Args:                     []string{kshimRuntimePath + "/libkshim_core.so", kshimInitMountPath + "/"},
+		VolumeMounts:             []corev1.VolumeMount{{Name: kshimVolumeName, MountPath: kshimInitMountPath}},
+	}}
+	hugePagesResource := corev1.ResourceName(corev1.ResourceHugePagesPrefix + "1Gi")
+	hugePages := resource.MustParse("1Gi")
+	pod.Containers = []corev1.Container{
 		{
 			Name:                     "snd",
-			Image:                    image,
+			Image:                    devConfig.Spec.SNDImage,
 			ImagePullPolicy:          corev1.PullAlways,
 			TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
 			SecurityContext:          &corev1.SecurityContext{Privileged: ptr.To(true)},
-			Env:                      []corev1.EnvVar{{Name: "LD_LIBRARY_PATH", Value: libraryPath}},
-			VolumeMounts:             []corev1.VolumeMount{{Name: "sm", MountPath: libraryPath}},
+			Env:                      []corev1.EnvVar{{Name: "LD_LIBRARY_PATH", Value: kshimRuntimePath}},
+			VolumeMounts:             []corev1.VolumeMount{{Name: kshimVolumeName, MountPath: kshimRuntimePath}},
 			Ports:                    []corev1.ContainerPort{{Name: "snml", ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}},
+			Resources: corev1.ResourceRequirements{
+				Requests: corev1.ResourceList{
+					corev1.ResourceCPU: resource.MustParse("10m"),
+					hugePagesResource:  hugePages,
+				},
+				Limits: corev1.ResourceList{
+					hugePagesResource: hugePages,
+				},
+			},
 		},
 	}
-	ds.Spec.Template.Spec.Volumes = []corev1.Volume{{
-		Name: "sm",
+	pod.Volumes = []corev1.Volume{{
+		Name: kshimVolumeName,
 		VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{
-			Path: "/var/sm", Type: ptr.To(corev1.HostPathDirectory),
+			Path: kshimHostPath, Type: ptr.To(corev1.HostPathDirectoryOrCreate),
 		}},
 	}}
-	ds.Spec.Template.Spec.ImagePullSecrets = nil
+	pod.ImagePullSecrets = nil
 	if devConfig.Spec.ImageRepoSecret != nil {
-		ds.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{*devConfig.Spec.ImageRepoSecret}
+		pod.ImagePullSecrets = []corev1.LocalObjectReference{*devConfig.Spec.ImageRepoSecret}
 	}
 	return controllerutil.SetControllerReference(devConfig, ds, d.scheme)
 }

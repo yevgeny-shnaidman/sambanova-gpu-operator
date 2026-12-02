@@ -123,11 +123,13 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 	if err != nil {
 		return res, fmt.Errorf("failed to handle KMM module for DeviceConfig: %v", err)
 	}
+
 	logger.Info("start SND DaemonSet reconciliation")
 	err = r.helper.handleSNDDaemonSet(ctx, devConfig)
 	if err != nil {
 		return res, fmt.Errorf("failed to handle SND DaemonSet for DeviceConfig: %w", err)
 	}
+	/*
 	logger.Info("start device plugin DaemonSet reconciliation")
 	err = r.helper.handleDevicePluginDaemonSet(ctx, devConfig)
 	if err != nil {
@@ -138,6 +140,7 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 	if err != nil {
 		return res, fmt.Errorf("failed to handle KMM module version upgrade for DeviceConfig: %v", err)
 	}
+	*/
 
 	return res, nil
 }

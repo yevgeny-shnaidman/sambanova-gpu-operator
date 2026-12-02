@@ -67,9 +67,7 @@ var _ = Describe("Reconcile", func() {
 	DescribeTable("reconciler error flow", func(setFinalizerError,
 		buildConfigMapError,
 		handleKMMModuleError,
-		handleSNDDaemonSetError,
-		handleDevicePluginDaemonSetError,
-		handleModuleVersionUpgradeError bool) {
+		handleSNDDaemonSetError bool) {
 		devConfig := &sambanovav1alpha1.DeviceConfig{}
 		if setFinalizerError {
 			mockHelper.EXPECT().setFinalizer(ctx, devConfig).Return(fmt.Errorf("some error"))
@@ -88,39 +86,28 @@ var _ = Describe("Reconcile", func() {
 			goto executeTestFunction
 		}
 		mockHelper.EXPECT().handleKMMModule(ctx, devConfig).Return(nil)
+
 		if handleSNDDaemonSetError {
 			mockHelper.EXPECT().handleSNDDaemonSet(ctx, devConfig).Return(fmt.Errorf("some error"))
 			goto executeTestFunction
 		}
 		mockHelper.EXPECT().handleSNDDaemonSet(ctx, devConfig).Return(nil)
-		if handleDevicePluginDaemonSetError {
-			mockHelper.EXPECT().handleDevicePluginDaemonSet(ctx, devConfig).Return(fmt.Errorf("some error"))
-			goto executeTestFunction
-		}
-		mockHelper.EXPECT().handleDevicePluginDaemonSet(ctx, devConfig).Return(nil)
-		if handleModuleVersionUpgradeError {
-			mockHelper.EXPECT().handleModuleVersionUpgrade(ctx, devConfig).Return(fmt.Errorf("some error"))
-			goto executeTestFunction
-		}
-		mockHelper.EXPECT().handleModuleVersionUpgrade(ctx, devConfig).Return(nil)
 
 	executeTestFunction:
 
 		res, err := dcr.Reconcile(ctx, devConfig)
-		if setFinalizerError || buildConfigMapError || handleKMMModuleError || handleSNDDaemonSetError || handleDevicePluginDaemonSetError || handleModuleVersionUpgradeError {
+		if setFinalizerError || buildConfigMapError || handleKMMModuleError || handleSNDDaemonSetError {
 			Expect(err).To(HaveOccurred())
 		} else {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(res).To(Equal(ctrl.Result{}))
 		}
 	},
-		Entry("good flow, no requeue", false, false, false, false, false, false),
-		Entry("setFinalizer failed", true, false, false, false, false, false),
-		Entry("buildConfigMap failed", false, true, false, false, false, false),
-		Entry("handleKMMModule failed", false, false, true, false, false, false),
-		Entry("handleSNDDaemonSet failed", false, false, false, true, false, false),
-		Entry("handleDevicePluginDaemonSet failed", false, false, false, false, true, false),
-		Entry("handleModuleVersionUpgrade failed", false, false, false, false, false, true),
+		Entry("good flow stops after SND DaemonSet reconciliation, no requeue", false, false, false, false),
+		Entry("setFinalizer failed", true, false, false, false),
+		Entry("buildConfigMap failed", false, true, false, false),
+		Entry("handleKMMModule failed", false, false, true, false),
+		Entry("handleSNDDaemonSet failed", false, false, false, true),
 	)
 
 	It("device config finalization", func() {

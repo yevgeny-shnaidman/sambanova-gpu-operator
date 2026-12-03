@@ -43,7 +43,9 @@ spec:
               enable AMD GPU device for customer's use.
             properties:
               devicePluginImage:
-                description: device plugin image
+                description: DevicePluginImage is the image that runs the SambaNova
+                  device plugin.
+                minLength: 1
                 type: string
               driverVersion:
                 description: defines the Version of the neuron drivers. used for rolling
@@ -78,6 +80,7 @@ spec:
               sndImage:
                 description: SNDImage is the image whose default entrypoint starts
                   the SND application.
+                minLength: 1
                 type: string
               useInTreeDrivers:
                 description: if the in-tree driver should be used instead of OOT drivers
@@ -128,6 +131,8 @@ spec:
             required:
             - driver
             type: object
+        required:
+        - spec
         type: object
     served: true
     storage: true

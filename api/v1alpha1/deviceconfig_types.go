@@ -38,10 +38,12 @@ type DeviceConfigSpec struct {
 	// +optional
 	DriverVersion string `json:"driverVersion,omitempty"`
 
-	// device plugin image
+	// DevicePluginImage is the image that runs the SambaNova device plugin.
+	// +kubebuilder:validation:MinLength=1
 	DevicePluginImage string `json:"devicePluginImage"`
 
 	// SNDImage is the image whose default entrypoint starts the SND application.
+	// +kubebuilder:validation:MinLength=1
 	SNDImage string `json:"sndImage"`
 
 	// kshim image
@@ -85,7 +87,7 @@ type DeviceConfig struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
 
-	Spec   DeviceConfigSpec   `json:"spec,omitempty"`
+	Spec   DeviceConfigSpec   `json:"spec"`
 	Status DeviceConfigStatus `json:"status,omitempty"`
 }
 

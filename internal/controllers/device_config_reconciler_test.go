@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -113,15 +114,23 @@ var _ = Describe("Reconcile", func() {
 	It("device config finalization", func() {
 		devConfig := &sambanovav1alpha1.DeviceConfig{}
 		devConfig.SetDeletionTimestamp(&metav1.Time{})
+		controllerutil.AddFinalizer(devConfig, deviceConfigFinalizer)
 
-		mockHelper.EXPECT().finalizeDeviceConfig(ctx, devConfig).Return(nil)
+		mockHelper.EXPECT().finalizeDeviceConfig(ctx, devConfig).Return(ctrl.Result{}, nil)
 
 		res, err := dcr.Reconcile(ctx, devConfig)
 
 		Expect(err).ToNot(HaveOccurred())
 		Expect(res).To(Equal(ctrl.Result{}))
 
-		mockHelper.EXPECT().finalizeDeviceConfig(ctx, devConfig).Return(fmt.Errorf("some error"))
+		pending := ctrl.Result{RequeueAfter: time.Second}
+		mockHelper.EXPECT().finalizeDeviceConfig(ctx, devConfig).Return(pending, nil)
+
+		res, err = dcr.Reconcile(ctx, devConfig)
+		Expect(err).To(Succeed())
+		Expect(res).To(Equal(pending))
+
+		mockHelper.EXPECT().finalizeDeviceConfig(ctx, devConfig).Return(ctrl.Result{}, fmt.Errorf("some error"))
 
 		res, err = dcr.Reconcile(ctx, devConfig)
 		Expect(err).To(HaveOccurred())
@@ -166,80 +175,142 @@ var _ = Describe("setFinalizer", func() {
 })
 
 var _ = Describe("finalizeDeviceConfig", func() {
+	const otherFinalizer = "example.com/another-controller"
+
 	var (
 		kubeClient *mock_client.MockClient
 		dcrh       deviceConfigReconcilerHelperAPI
+		devConfig  *sambanovav1alpha1.DeviceConfig
 	)
+
+	ctx := context.Background()
+	nn := types.NamespacedName{Name: devConfigName, Namespace: devConfigNamespace}
+	sndKey := types.NamespacedName{Name: "snd-" + devConfigName, Namespace: devConfigNamespace}
+	sndLabels := client.MatchingLabels{
+		"app.kubernetes.io/name":     "snd",
+		"app.kubernetes.io/instance": devConfigName,
+	}
+	sndNotFound := k8serrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "daemonsets"}, sndKey.Name)
+	moduleNotFound := k8serrors.NewNotFound(schema.GroupResource{Group: "kmm.sigs.x-k8s.io", Resource: "modules"}, nn.Name)
 
 	BeforeEach(func() {
 		ctrl := gomock.NewController(GinkgoT())
 		kubeClient = mock_client.NewMockClient(ctrl)
 		dcrh = newDeviceConfigReconcilerHelper(kubeClient, nil, nil, nil, nil)
-	})
-
-	ctx := context.Background()
-	devConfig := &sambanovav1alpha1.DeviceConfig{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      devConfigName,
-			Namespace: devConfigNamespace,
-		},
-	}
-
-	nn := types.NamespacedName{
-		Name:      devConfigName,
-		Namespace: devConfigNamespace,
-	}
-
-	It("failed to get KMM Module", func() {
-		gomock.InOrder(
-
-			kubeClient.EXPECT().Get(ctx, nn, gomock.Any()).Return(fmt.Errorf("some error")),
-		)
-
-		err := dcrh.finalizeDeviceConfig(ctx, devConfig)
-		Expect(err).To(HaveOccurred())
-	})
-
-	It("KMM module not found, removing finalizer", func() {
-		expectedDevConfig := devConfig.DeepCopy()
-		expectedDevConfig.SetFinalizers([]string{})
-		controllerutil.AddFinalizer(devConfig, deviceConfigFinalizer)
-
-		gomock.InOrder(
-
-			kubeClient.EXPECT().Get(ctx, nn, gomock.Any()).Return(k8serrors.NewNotFound(schema.GroupResource{}, "moduleName")),
-			kubeClient.EXPECT().Patch(ctx, expectedDevConfig, gomock.Any()).Return(nil),
-		)
-
-		err := dcrh.finalizeDeviceConfig(ctx, devConfig)
-		Expect(err).ToNot(HaveOccurred())
-	})
-
-	It("KMM module found, deleting it", func() {
-		mod := kmmv1beta1.Module{
+		now := metav1.Now()
+		devConfig = &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      devConfigName,
-				Namespace: devConfigNamespace,
+				Name:              nn.Name,
+				Namespace:         nn.Namespace,
+				ResourceVersion:   "1",
+				DeletionTimestamp: &now,
+				Finalizers:        []string{deviceConfigFinalizer, otherFinalizer},
 			},
 		}
+	})
 
-		expectedDevConfig := devConfig.DeepCopy()
-		expectedDevConfig.SetFinalizers([]string{})
-		controllerutil.AddFinalizer(devConfig, deviceConfigFinalizer)
-
+	It("does not delete the module if listing SND pods fails", func() {
 		gomock.InOrder(
-
-			kubeClient.EXPECT().Get(ctx, nn, gomock.Any()).Do(
-				func(_ interface{}, _ interface{}, mod *kmmv1beta1.Module, _ ...client.GetOption) {
-					mod.Name = nn.Name
-					mod.Namespace = nn.Namespace
-				},
-			),
-			kubeClient.EXPECT().Delete(ctx, &mod).Return(nil),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(fmt.Errorf("pod list failed")),
 		)
 
-		err := dcrh.finalizeDeviceConfig(ctx, devConfig)
-		Expect(err).ToNot(HaveOccurred())
+		_, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(MatchError(ContainSubstring("pod list failed")))
+		Expect(devConfig.Finalizers).To(ContainElement(deviceConfigFinalizer))
+	})
+
+	It("keeps the finalizer if reading the KMM Module fails", func() {
+		gomock.InOrder(
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).Return(fmt.Errorf("module lookup failed")),
+		)
+
+		_, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(MatchError(ContainSubstring("module lookup failed")))
+		Expect(devConfig.Finalizers).To(ContainElement(deviceConfigFinalizer))
+	})
+
+	It("waits for the SND DaemonSet and its pods before deleting the KMM Module and removing the finalizer", func() {
+		snd := appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      sndKey.Name,
+				Namespace: sndKey.Namespace,
+				UID:       "snd-uid",
+			},
+		}
+		mod := kmmv1beta1.Module{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      nn.Name,
+				Namespace: nn.Namespace,
+				UID:       "module-uid",
+			},
+		}
+		terminatingSND := snd.DeepCopy()
+		terminatingSND.DeletionTimestamp = devConfig.DeletionTimestamp
+		terminatingModule := mod.DeepCopy()
+		terminatingModule.DeletionTimestamp = devConfig.DeletionTimestamp
+		terminatingPods := corev1.PodList{Items: []corev1.Pod{{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "snd-terminating",
+				Namespace:         nn.Namespace,
+				Labels:            map[string]string(sndLabels),
+				DeletionTimestamp: devConfig.DeletionTimestamp,
+			},
+		}}}
+
+		expectedDevConfig := devConfig.DeepCopy()
+		expectedDevConfig.SetFinalizers([]string{otherFinalizer})
+
+		gomock.InOrder(
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, snd),
+			kubeClient.EXPECT().Delete(ctx, &snd, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &snd.UID}).Return(nil),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, *terminatingSND),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).SetArg(1, terminatingPods),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).SetArg(2, mod),
+			kubeClient.EXPECT().Delete(ctx, &mod, client.Preconditions{UID: &mod.UID}).Return(nil),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).SetArg(2, *terminatingModule),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).Return(moduleNotFound),
+			kubeClient.EXPECT().Patch(ctx, expectedDevConfig, gomock.Any()).DoAndReturn(
+				func(_ context.Context, obj client.Object, patch client.Patch, _ ...client.PatchOption) error {
+					data, err := patch.Data(obj)
+					Expect(err).To(Succeed())
+					Expect(data).To(MatchJSON(`{"metadata":{"resourceVersion":"1","finalizers":["example.com/another-controller"]}}`))
+					return nil
+				},
+			),
+		)
+
+		stages := []struct {
+			name         string
+			requeueAfter time.Duration
+		}{
+			{name: "SND DaemonSet deletion requested"},
+			{name: "SND DaemonSet terminating"},
+			{name: "SND pods terminating", requeueAfter: 30 * time.Second},
+			{name: "KMM Module deletion requested"},
+			{name: "KMM Module terminating"},
+		}
+		for _, stage := range stages {
+			By(stage.name)
+			res, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
+			Expect(err).To(Succeed())
+			Expect(res).To(Equal(ctrl.Result{RequeueAfter: stage.requeueAfter}))
+			Expect(devConfig.Finalizers).To(ContainElement(deviceConfigFinalizer))
+		}
+
+		By("KMM Module gone")
+		res, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(Succeed())
+		Expect(res).To(Equal(ctrl.Result{}))
 	})
 })
 

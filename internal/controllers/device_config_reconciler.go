@@ -19,6 +19,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"time"
 
 	kmmv1beta1 "github.com/rh-ecosystem-edge/kernel-module-management/api/v1beta1"
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
@@ -32,7 +33,6 @@ import (
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -99,12 +99,11 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 	logger := log.FromContext(ctx).WithValues("DeviceConfig namespace", devConfig.Namespace, "DeviceConfig name", devConfig.Name)
 
 	if devConfig.GetDeletionTimestamp() != nil {
-		// DeviceConfig is being deleted
-		err := r.helper.finalizeDeviceConfig(ctx, devConfig)
+		res, err := r.helper.finalizeDeviceConfig(ctx, devConfig)
 		if err != nil {
-			return ctrl.Result{}, fmt.Errorf("failed to finalize DeviceConfig: %v", err)
+			return ctrl.Result{}, fmt.Errorf("failed to finalize DeviceConfig: %w", err)
 		}
-		return ctrl.Result{}, nil
+		return res, nil
 	}
 
 	err := r.helper.setFinalizer(ctx, devConfig)
@@ -147,7 +146,7 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 
 //go:generate mockgen -source=device_config_reconciler.go -package=controllers -destination=mock_device_config_reconciler.go deviceConfigReconcilerHelperAPI
 type deviceConfigReconcilerHelperAPI interface {
-	finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error
+	finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) (ctrl.Result, error)
 	setFinalizer(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error
 	handleKMMModule(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error
 	handleSNDDaemonSet(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error
@@ -191,28 +190,59 @@ func (dcrh *deviceConfigReconcilerHelper) setFinalizer(ctx context.Context, devC
 	return dcrh.client.Patch(ctx, devConfig, client.MergeFrom(devConfigCopy))
 }
 
-func (dcrh *deviceConfigReconcilerHelper) finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error {
+func (dcrh *deviceConfigReconcilerHelper) finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
-	var err error
-	var namespacedName types.NamespacedName
 
-	mod := kmmv1beta1.Module{}
-	namespacedName = types.NamespacedName{
-		Namespace: devConfig.Namespace,
-		Name:      devConfig.Name,
-	}
-	err = dcrh.client.Get(ctx, namespacedName, &mod)
+	ds := &appsv1.DaemonSet{}
+	sndKey := client.ObjectKey{Namespace: devConfig.Namespace, Name: getSNDDaemonSetName(devConfig)}
+	err := dcrh.client.Get(ctx, sndKey, ds)
 	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			logger.Info("module already deleted, removing finalizer", "module", namespacedName)
-			devConfigCopy := devConfig.DeepCopy()
-			controllerutil.RemoveFinalizer(devConfig, deviceConfigFinalizer)
-			return dcrh.client.Patch(ctx, devConfig, client.MergeFrom(devConfigCopy))
+		if !k8serrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("get SND DaemonSet %s: %w", sndKey, err)
 		}
-		return fmt.Errorf("failed to get the requested Module %s: %v", namespacedName, err)
+	} else {
+		if ds.DeletionTimestamp == nil {
+			logger.Info("deleting SND DaemonSet", "daemonSet", sndKey)
+			err := dcrh.client.Delete(ctx, ds, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &ds.UID})
+			if client.IgnoreNotFound(err) != nil {
+				return ctrl.Result{}, fmt.Errorf("delete SND DaemonSet %s: %w", sndKey, err)
+			}
+		}
+		return ctrl.Result{}, nil
 	}
-	logger.Info("deleting KMM Module", "module", namespacedName)
-	return dcrh.client.Delete(ctx, &mod)
+
+	// A background deletion can leave pods behind after the DaemonSet is gone.
+	pods := &corev1.PodList{}
+	err = dcrh.client.List(ctx, pods, client.InNamespace(sndKey.Namespace), client.MatchingLabels(daemonset.SNDPodLabels(devConfig.Name)))
+	if err != nil {
+		return ctrl.Result{}, fmt.Errorf("list SND pods for DaemonSet %s: %w", sndKey, err)
+	}
+	if len(pods.Items) != 0 {
+		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+
+	mod := &kmmv1beta1.Module{}
+	moduleKey := client.ObjectKeyFromObject(devConfig)
+	err = dcrh.client.Get(ctx, moduleKey, mod)
+	if err != nil {
+		if !k8serrors.IsNotFound(err) {
+			return ctrl.Result{}, fmt.Errorf("get KMM Module %s: %w", moduleKey, err)
+		}
+	} else {
+		if mod.DeletionTimestamp == nil {
+			logger.Info("deleting KMM Module", "module", moduleKey)
+			if err := dcrh.client.Delete(ctx, mod, client.Preconditions{UID: &mod.UID}); client.IgnoreNotFound(err) != nil {
+				return ctrl.Result{}, fmt.Errorf("delete KMM Module %s: %w", moduleKey, err)
+			}
+		}
+		return ctrl.Result{}, nil
+	}
+
+	logger.Info("removing DeviceConfig finalizer", "deviceConfig", moduleKey)
+	updated := devConfig.DeepCopy()
+	controllerutil.RemoveFinalizer(updated, deviceConfigFinalizer)
+	patch := client.MergeFromWithOptions(devConfig, client.MergeFromWithOptimisticLock{})
+	return ctrl.Result{}, client.IgnoreNotFound(dcrh.client.Patch(ctx, updated, patch))
 }
 
 func (dcrh *deviceConfigReconcilerHelper) handleBuildConfigMap(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error {
@@ -259,7 +289,7 @@ func (dcrh *deviceConfigReconcilerHelper) handleSNDDaemonSet(ctx context.Context
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: devConfig.Namespace,
-			Name:      "snd-" + devConfig.Name,
+			Name:      getSNDDaemonSetName(devConfig),
 		},
 	}
 	opRes, err := controllerutil.CreateOrPatch(ctx, dcrh.client, ds, func() error {
@@ -319,4 +349,8 @@ func (dcrh *deviceConfigReconcilerHelper) handleModuleVersionUpgrade(ctx context
 
 func getDockerfileCMName(devConfig *sambanovav1alpha1.DeviceConfig) string {
 	return "dockerfile-" + devConfig.Name
+}
+
+func getSNDDaemonSetName(devConfig *sambanovav1alpha1.DeviceConfig) string {
+	return "snd-" + devConfig.Name
 }

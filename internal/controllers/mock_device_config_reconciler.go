@@ -15,6 +15,7 @@ import (
 
 	v1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	gomock "go.uber.org/mock/gomock"
+	controllerruntime "sigs.k8s.io/controller-runtime"
 )
 
 // MockdeviceConfigReconcilerHelperAPI is a mock of deviceConfigReconcilerHelperAPI interface.
@@ -42,11 +43,12 @@ func (m *MockdeviceConfigReconcilerHelperAPI) EXPECT() *MockdeviceConfigReconcil
 }
 
 // finalizeDeviceConfig mocks base method.
-func (m *MockdeviceConfigReconcilerHelperAPI) finalizeDeviceConfig(ctx context.Context, devConfig *v1alpha1.DeviceConfig) error {
+func (m *MockdeviceConfigReconcilerHelperAPI) finalizeDeviceConfig(ctx context.Context, devConfig *v1alpha1.DeviceConfig) (controllerruntime.Result, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "finalizeDeviceConfig", ctx, devConfig)
-	ret0, _ := ret[0].(error)
-	return ret0
+	ret0, _ := ret[0].(controllerruntime.Result)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // finalizeDeviceConfig indicates an expected call of finalizeDeviceConfig.

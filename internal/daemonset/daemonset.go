@@ -42,8 +42,13 @@ func NewDaemonSet(scheme *runtime.Scheme) DaemonSetAPI {
 	return &daemonSet{scheme: scheme}
 }
 
+// SNDPodLabels identifies the pods for a DeviceConfig's SND DaemonSet.
+func SNDPodLabels(deviceConfigName string) map[string]string {
+	return map[string]string{"app.kubernetes.io/name": "snd", "app.kubernetes.io/instance": deviceConfigName}
+}
+
 func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	labels := map[string]string{"app.kubernetes.io/name": "snd", "app.kubernetes.io/instance": devConfig.Name}
+	labels := SNDPodLabels(devConfig.Name)
 	ds.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
 	ds.Spec.Template.Labels = labels
 	pod := &ds.Spec.Template.Spec

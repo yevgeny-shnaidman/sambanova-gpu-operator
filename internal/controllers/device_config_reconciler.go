@@ -128,12 +128,13 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 	if err != nil {
 		return res, fmt.Errorf("failed to handle SND DaemonSet for DeviceConfig: %w", err)
 	}
-	/*
+
 	logger.Info("start device plugin DaemonSet reconciliation")
 	err = r.helper.handleDevicePluginDaemonSet(ctx, devConfig)
 	if err != nil {
 		return res, fmt.Errorf("failed to handle device plugin DaemonSet for DeviceConfig: %w", err)
 	}
+	/*
 	logger.Info("start rolling upgrade reconciliation")
 	err = r.helper.handleModuleVersionUpgrade(ctx, devConfig)
 	if err != nil {

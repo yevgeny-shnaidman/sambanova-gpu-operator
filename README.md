@@ -130,19 +130,21 @@ that address on each node.
 ## SambaNova device plugin
 
 The operator reconciles `device-plugin-<deviceconfig-name>` in the same namespace
-as the DeviceConfig. It uses the same KMM Module ready label as SND. The plugin
-uses host networking to call SND at `127.0.0.1:50053` and mounts
-`/var/lib/kubelet/device-plugins` to register with kubelet.
+as the DeviceConfig after creating or patching the SND DaemonSet, without
+waiting for its pods to be ready. Both DaemonSets use the same KMM Module ready
+label. The plugin uses host networking to call SND at `127.0.0.1:50053` and
+mounts `/var/lib/kubelet/device-plugins` to register with kubelet.
 
-The default image is `quay.io/yshnaidm/sm-device-plugin`. Set
-`spec.devicePluginImage` to override it and `spec.imageRepoSecret` if the image
-requires registry credentials. The image's default entrypoint must start the
-device plugin with the local SND endpoint.
+Set the required `spec.devicePluginImage` field to the device plugin image.
+Set `spec.imageRepoSecret` if the image requires registry credentials. The
+image's default entrypoint must start the device plugin with the local SND
+endpoint.
 
-The default installation creates `sambanova-gpu-operator-kmm-device-plugin` in
-the operator namespace. For DeviceConfigs in other namespaces, create the same
-service account there. The namespace and service account must allow privileged
-containers, host networking, and hostPath mounts.
+The default installation creates a ServiceAccount, ClusterRole, and RoleBinding
+named `sambanova-gpu-operator-kmm-device-plugin`. The binding grants the service
+account use of OpenShift's `privileged` SCC in the operator namespace. For
+DeviceConfigs in other namespaces, create the same service account there and
+bind it to the plugin's ClusterRole with a RoleBinding in that namespace.
 
 When upgrading, the operator clears `spec.devicePlugin` from its KMM Modules.
 KMM then removes the DaemonSets it previously managed.

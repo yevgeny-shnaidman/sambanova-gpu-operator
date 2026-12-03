@@ -22,7 +22,6 @@ const (
 	kshimRuntimePath   = "/opt/sambaflow/runtime/kshim_intfc/lib"
 	kshimInitMountPath = "/host-kshim-intfc"
 
-	defaultDevicePluginImage       = "quay.io/yshnaidm/sm-device-plugin"
 	devicePluginServiceAccount     = "sambanova-gpu-operator-kmm-device-plugin"
 	kubeletDevicePluginsVolumeName = "kubelet-device-plugins"
 	kubeletDevicePluginsPath       = "/var/lib/kubelet/device-plugins"
@@ -108,11 +107,6 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 }
 
 func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	image := devConfig.Spec.DevicePluginImage
-	if image == "" {
-		image = defaultDevicePluginImage
-	}
-
 	selectorLabels := map[string]string{
 		"app.kubernetes.io/name":     "sambanova-device-plugin",
 		"app.kubernetes.io/instance": devConfig.Name,
@@ -138,7 +132,7 @@ func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devC
 	pod.ServiceAccountName = devicePluginServiceAccount
 	pod.Containers = []corev1.Container{{
 		Name:                     "device-plugin",
-		Image:                    image,
+		Image:                    devConfig.Spec.DevicePluginImage,
 		ImagePullPolicy:          corev1.PullAlways,
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,

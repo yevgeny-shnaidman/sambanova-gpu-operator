@@ -202,13 +202,6 @@ var _ = Describe("SetDevicePluginDaemonSetAsDesired", func() {
 		))
 	})
 
-	It("uses the default SambaNova image when no override is configured", func() {
-		config.Spec.DevicePluginImage = ""
-		Expect(handler.SetDevicePluginDaemonSetAsDesired(ds, config)).To(Succeed())
-		Expect(ds.Spec.Template.Spec.Containers).To(HaveLen(1))
-		Expect(ds.Spec.Template.Spec.Containers[0].Image).To(Equal("quay.io/yshnaidm/sm-device-plugin"))
-	})
-
 	It("shares SND's host loopback and leaves TCP port 50053 available for SND", func() {
 		pod := ds.Spec.Template.Spec
 		Expect(pod.HostNetwork).To(BeTrue())

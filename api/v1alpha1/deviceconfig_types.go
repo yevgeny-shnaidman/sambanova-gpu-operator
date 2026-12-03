@@ -47,6 +47,7 @@ type DeviceConfigSpec struct {
 	SNDImage string `json:"sndImage"`
 
 	// kshim image
+	// +kubebuilder:validation:MinLength=1
 	KshimImage string `json:"kshimImage"`
 
 	// pull secrets used for pull/setting images used by operator

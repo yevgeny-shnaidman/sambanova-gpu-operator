@@ -193,6 +193,12 @@ var _ = Describe("finalizeDeviceConfig", func() {
 
 	ctx := context.Background()
 	nn := types.NamespacedName{Name: devConfigName, Namespace: devConfigNamespace}
+	pluginKey := types.NamespacedName{Name: "device-plugin-" + devConfigName, Namespace: devConfigNamespace}
+	pluginLabels := client.MatchingLabels{
+		"app.kubernetes.io/name":     "sambanova-device-plugin",
+		"app.kubernetes.io/instance": devConfigName,
+	}
+	pluginNotFound := k8serrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "daemonsets"}, pluginKey.Name)
 	sndKey := types.NamespacedName{Name: "snd-" + devConfigName, Namespace: devConfigNamespace}
 	sndLabels := client.MatchingLabels{
 		"app.kubernetes.io/name":     "snd",
@@ -232,11 +238,65 @@ var _ = Describe("finalizeDeviceConfig", func() {
 		gomock.InOrder(
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
 			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(pluginNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), pluginLabels).Return(nil),
 			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).Return(fmt.Errorf("module lookup failed")),
 		)
 
 		_, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
 		Expect(err).To(MatchError(ContainSubstring("module lookup failed")))
+		Expect(devConfig.Finalizers).To(ContainElement(deviceConfigFinalizer))
+	})
+
+	It("waits for the device plugin DaemonSet and any remaining pods before deleting the KMM Module", func() {
+		plugin := appsv1.DaemonSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      pluginKey.Name,
+				Namespace: pluginKey.Namespace,
+				UID:       "device-plugin-uid",
+			},
+		}
+		terminatingPlugin := plugin.DeepCopy()
+		terminatingPlugin.DeletionTimestamp = devConfig.DeletionTimestamp
+		terminatingPods := corev1.PodList{Items: []corev1.Pod{{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:              "device-plugin-terminating",
+				Namespace:         nn.Namespace,
+				Labels:            map[string]string(pluginLabels),
+				DeletionTimestamp: devConfig.DeletionTimestamp,
+			},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}}}
+
+		gomock.InOrder(
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, plugin),
+			kubeClient.EXPECT().Delete(ctx, &plugin, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &plugin.UID}).Return(nil),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, *terminatingPlugin),
+			kubeClient.EXPECT().Delete(ctx, terminatingPlugin, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &terminatingPlugin.UID}).Return(nil),
+			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(pluginNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), pluginLabels).SetArg(1, terminatingPods),
+		)
+
+		By("requesting device plugin DaemonSet deletion")
+		res, err := dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(Succeed())
+		Expect(res).To(Equal(ctrl.Result{}))
+
+		By("requesting deletion again while the DaemonSet is terminating")
+		res, err = dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(Succeed())
+		Expect(res).To(Equal(ctrl.Result{}))
+
+		By("waiting for a terminating device plugin pod after its DaemonSet is gone")
+		res, err = dcrh.finalizeDeviceConfig(ctx, devConfig)
+		Expect(err).To(Succeed())
+		Expect(res).To(Equal(ctrl.Result{RequeueAfter: 30 * time.Second}))
 		Expect(devConfig.Finalizers).To(ContainElement(deviceConfigFinalizer))
 	})
 
@@ -275,17 +335,25 @@ var _ = Describe("finalizeDeviceConfig", func() {
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, snd),
 			kubeClient.EXPECT().Delete(ctx, &snd, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &snd.UID}).Return(nil),
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).SetArg(2, *terminatingSND),
+			kubeClient.EXPECT().Delete(ctx, terminatingSND, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &terminatingSND.UID}).Return(nil),
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
 			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).SetArg(1, terminatingPods),
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
 			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(pluginNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), pluginLabels).Return(nil),
 			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).SetArg(2, mod),
 			kubeClient.EXPECT().Delete(ctx, &mod, client.Preconditions{UID: &mod.UID}).Return(nil),
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
 			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(pluginNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), pluginLabels).Return(nil),
 			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).SetArg(2, *terminatingModule),
+			kubeClient.EXPECT().Delete(ctx, terminatingModule, client.Preconditions{UID: &terminatingModule.UID}).Return(nil),
 			kubeClient.EXPECT().Get(ctx, sndKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(sndNotFound),
 			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), sndLabels).Return(nil),
+			kubeClient.EXPECT().Get(ctx, pluginKey, gomock.AssignableToTypeOf(&appsv1.DaemonSet{})).Return(pluginNotFound),
+			kubeClient.EXPECT().List(ctx, &corev1.PodList{}, client.InNamespace(nn.Namespace), pluginLabels).Return(nil),
 			kubeClient.EXPECT().Get(ctx, nn, gomock.AssignableToTypeOf(&kmmv1beta1.Module{})).Return(moduleNotFound),
 			kubeClient.EXPECT().Patch(ctx, expectedDevConfig, gomock.Any()).DoAndReturn(
 				func(_ context.Context, obj client.Object, patch client.Patch, _ ...client.PatchOption) error {
@@ -302,10 +370,10 @@ var _ = Describe("finalizeDeviceConfig", func() {
 			requeueAfter time.Duration
 		}{
 			{name: "SND DaemonSet deletion requested"},
-			{name: "SND DaemonSet terminating"},
+			{name: "SND DaemonSet deletion requested again while terminating"},
 			{name: "SND pods terminating", requeueAfter: 30 * time.Second},
 			{name: "KMM Module deletion requested"},
-			{name: "KMM Module terminating"},
+			{name: "KMM Module deletion requested again while terminating"},
 		}
 		for _, stage := range stages {
 			By(stage.name)

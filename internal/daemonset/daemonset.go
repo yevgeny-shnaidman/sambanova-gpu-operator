@@ -106,11 +106,16 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 	return controllerutil.SetControllerReference(devConfig, ds, d.scheme)
 }
 
-func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	selectorLabels := map[string]string{
+// DevicePluginPodLabels identifies the pods for a DeviceConfig's device plugin DaemonSet.
+func DevicePluginPodLabels(deviceConfigName string) map[string]string {
+	return map[string]string{
 		"app.kubernetes.io/name":     "sambanova-device-plugin",
-		"app.kubernetes.io/instance": devConfig.Name,
+		"app.kubernetes.io/instance": deviceConfigName,
 	}
+}
+
+func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
+	selectorLabels := DevicePluginPodLabels(devConfig.Name)
 	podLabels := maps.Clone(selectorLabels)
 	podLabels["app.kubernetes.io/component"] = "device-plugin"
 	podLabels["app.kubernetes.io/part-of"] = "sambanova-gpu-operator"

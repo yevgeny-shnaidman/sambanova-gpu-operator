@@ -192,51 +192,29 @@ func (dcrh *deviceConfigReconcilerHelper) setFinalizer(ctx context.Context, devC
 }
 
 func (dcrh *deviceConfigReconcilerHelper) finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) (ctrl.Result, error) {
-	logger := log.FromContext(ctx)
-
-	ds := &appsv1.DaemonSet{}
 	sndKey := client.ObjectKey{Namespace: devConfig.Namespace, Name: getSNDDaemonSetName(devConfig)}
-	err := dcrh.client.Get(ctx, sndKey, ds)
-	if err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return ctrl.Result{}, fmt.Errorf("get SND DaemonSet %s: %w", sndKey, err)
-		}
-	} else {
-		if ds.DeletionTimestamp == nil {
-			logger.Info("deleting SND DaemonSet", "daemonSet", sndKey)
-			err := dcrh.client.Delete(ctx, ds, client.PropagationPolicy(metav1.DeletePropagationForeground), client.Preconditions{UID: &ds.UID})
-			if client.IgnoreNotFound(err) != nil {
-				return ctrl.Result{}, fmt.Errorf("delete SND DaemonSet %s: %w", sndKey, err)
-			}
-		}
-		return ctrl.Result{}, nil
+	done, result, err := dcrh.finalizeDaemonSet(ctx, sndKey, daemonset.SNDPodLabels(devConfig.Name))
+	if err != nil || !done {
+		return result, err
 	}
 
-	// A background deletion can leave pods behind after the DaemonSet is gone.
-	pods := &corev1.PodList{}
-	err = dcrh.client.List(ctx, pods, client.InNamespace(sndKey.Namespace), client.MatchingLabels(daemonset.SNDPodLabels(devConfig.Name)))
-	if err != nil {
-		return ctrl.Result{}, fmt.Errorf("list SND pods for DaemonSet %s: %w", sndKey, err)
-	}
-	if len(pods.Items) != 0 {
-		return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	pluginKey := client.ObjectKey{Namespace: devConfig.Namespace, Name: getDevicePluginDaemonSetName(devConfig)}
+	done, result, err = dcrh.finalizeDaemonSet(ctx, pluginKey, daemonset.DevicePluginPodLabels(devConfig.Name))
+	if err != nil || !done {
+		return result, err
 	}
 
+	logger := log.FromContext(ctx)
 	mod := &kmmv1beta1.Module{}
 	moduleKey := client.ObjectKeyFromObject(devConfig)
-	err = dcrh.client.Get(ctx, moduleKey, mod)
-	if err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return ctrl.Result{}, fmt.Errorf("get KMM Module %s: %w", moduleKey, err)
-		}
-	} else {
-		if mod.DeletionTimestamp == nil {
-			logger.Info("deleting KMM Module", "module", moduleKey)
-			if err := dcrh.client.Delete(ctx, mod, client.Preconditions{UID: &mod.UID}); client.IgnoreNotFound(err) != nil {
-				return ctrl.Result{}, fmt.Errorf("delete KMM Module %s: %w", moduleKey, err)
-			}
+	if err := dcrh.client.Get(ctx, moduleKey, mod); err == nil {
+		logger.Info("deleting KMM Module", "module", moduleKey)
+		if err := dcrh.client.Delete(ctx, mod, client.Preconditions{UID: &mod.UID}); client.IgnoreNotFound(err) != nil {
+			return ctrl.Result{}, fmt.Errorf("delete KMM Module %s: %w", moduleKey, err)
 		}
 		return ctrl.Result{}, nil
+	} else if !k8serrors.IsNotFound(err) {
+		return ctrl.Result{}, fmt.Errorf("get KMM Module %s: %w", moduleKey, err)
 	}
 
 	logger.Info("removing DeviceConfig finalizer", "deviceConfig", moduleKey)
@@ -244,6 +222,39 @@ func (dcrh *deviceConfigReconcilerHelper) finalizeDeviceConfig(ctx context.Conte
 	controllerutil.RemoveFinalizer(updated, deviceConfigFinalizer)
 	patch := client.MergeFromWithOptions(devConfig, client.MergeFromWithOptimisticLock{})
 	return ctrl.Result{}, client.IgnoreNotFound(dcrh.client.Patch(ctx, updated, patch))
+}
+
+// finalizeDaemonSet reports completion after the DaemonSet and its pods are gone.
+func (dcrh *deviceConfigReconcilerHelper) finalizeDaemonSet(
+	ctx context.Context,
+	key client.ObjectKey,
+	podLabels client.MatchingLabels,
+) (done bool, result ctrl.Result, err error) {
+	ds := &appsv1.DaemonSet{}
+	if err := dcrh.client.Get(ctx, key, ds); err == nil {
+		log.FromContext(ctx).Info("deleting DaemonSet", "daemonSet", key)
+		err := dcrh.client.Delete(ctx, ds,
+			client.PropagationPolicy(metav1.DeletePropagationForeground),
+			client.Preconditions{UID: &ds.UID},
+		)
+		if client.IgnoreNotFound(err) != nil {
+			return false, ctrl.Result{}, fmt.Errorf("delete DaemonSet %s: %w", key, err)
+		}
+		// The owned DaemonSet watch will requeue the DeviceConfig on deletion.
+		return false, ctrl.Result{}, nil
+	} else if !k8serrors.IsNotFound(err) {
+		return false, ctrl.Result{}, fmt.Errorf("get DaemonSet %s: %w", key, err)
+	}
+
+	// A background deletion can leave pods behind after the DaemonSet is gone.
+	pods := &corev1.PodList{}
+	if err := dcrh.client.List(ctx, pods, client.InNamespace(key.Namespace), podLabels); err != nil {
+		return false, ctrl.Result{}, fmt.Errorf("list pods for DaemonSet %s: %w", key, err)
+	}
+	if len(pods.Items) != 0 {
+		return false, ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+	}
+	return true, ctrl.Result{}, nil
 }
 
 func (dcrh *deviceConfigReconcilerHelper) handleBuildConfigMap(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) error {
@@ -306,7 +317,7 @@ func (dcrh *deviceConfigReconcilerHelper) handleDevicePluginDaemonSet(ctx contex
 	ds := &appsv1.DaemonSet{
 		ObjectMeta: metav1.ObjectMeta{
 			Namespace: devConfig.Namespace,
-			Name:      "device-plugin-" + devConfig.Name,
+			Name:      getDevicePluginDaemonSetName(devConfig),
 		},
 	}
 	opRes, err := controllerutil.CreateOrPatch(ctx, dcrh.client, ds, func() error {
@@ -354,4 +365,8 @@ func getDockerfileCMName(devConfig *sambanovav1alpha1.DeviceConfig) string {
 
 func getSNDDaemonSetName(devConfig *sambanovav1alpha1.DeviceConfig) string {
 	return "snd-" + devConfig.Name
+}
+
+func getDevicePluginDaemonSetName(devConfig *sambanovav1alpha1.DeviceConfig) string {
+	return "device-plugin-" + devConfig.Name
 }

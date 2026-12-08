@@ -30,7 +30,7 @@ type DeviceConfigSpec struct {
 	// if the in-tree driver should be used instead of OOT drivers
 	UseInTreeDrivers bool `json:"useInTreeDrivers,omitempty"`
 
-	// defines image that includes drivers and firmware blobs
+	// DriversImage is the driver image repository with an optional tag prefix.
 	// +optional
 	DriversImage string `json:"driversImage,omitempty"`
 
@@ -38,15 +38,19 @@ type DeviceConfigSpec struct {
 	// +optional
 	DriverVersion string `json:"driverVersion,omitempty"`
 
-	// DevicePluginImage is the image that runs the SambaNova device plugin.
+	// ReleaseVersion is the shared SambaNova release version used in the component image tags.
+	// +kubebuilder:validation:MinLength=1
+	ReleaseVersion string `json:"releaseVersion"`
+
+	// DevicePluginImage is the device plugin image repository with an optional tag prefix.
 	// +kubebuilder:validation:MinLength=1
 	DevicePluginImage string `json:"devicePluginImage"`
 
-	// SNDImage is the image whose default entrypoint starts the SND application.
+	// SNDImage is the SND image repository with an optional tag prefix.
 	// +kubebuilder:validation:MinLength=1
 	SNDImage string `json:"sndImage"`
 
-	// kshim image
+	// KshimImage is the kshim image repository with an optional tag prefix.
 	// +kubebuilder:validation:MinLength=1
 	KshimImage string `json:"kshimImage"`
 

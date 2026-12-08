@@ -6,6 +6,7 @@ import (
 	kmmlabels "github.com/rh-ecosystem-edge/kernel-module-management/pkg/labels"
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/image"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -60,7 +61,7 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 	pod.ServiceAccountName = sndServiceAccount
 	pod.InitContainers = []corev1.Container{{
 		Name:                     "install-kshim",
-		Image:                    devConfig.Spec.KshimImage,
+		Image:                    image.WithTagSuffix(devConfig.Spec.KshimImage, devConfig.Spec.ReleaseVersion),
 		ImagePullPolicy:          corev1.PullAlways,
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,
@@ -74,7 +75,7 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 	pod.Containers = []corev1.Container{
 		{
 			Name:                     "snd",
-			Image:                    devConfig.Spec.SNDImage,
+			Image:                    image.WithTagSuffix(devConfig.Spec.SNDImage, devConfig.Spec.ReleaseVersion),
 			ImagePullPolicy:          corev1.PullAlways,
 			TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
@@ -137,7 +138,7 @@ func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devC
 	pod.ServiceAccountName = devicePluginServiceAccount
 	pod.Containers = []corev1.Container{{
 		Name:                     "device-plugin",
-		Image:                    devConfig.Spec.DevicePluginImage,
+		Image:                    image.WithTagSuffix(devConfig.Spec.DevicePluginImage, devConfig.Spec.ReleaseVersion),
 		ImagePullPolicy:          corev1.PullAlways,
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,

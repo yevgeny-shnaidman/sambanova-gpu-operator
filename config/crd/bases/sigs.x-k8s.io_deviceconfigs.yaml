@@ -43,8 +43,8 @@ spec:
               enable AMD GPU device for customer's use.
             properties:
               devicePluginImage:
-                description: DevicePluginImage is the image that runs the SambaNova
-                  device plugin.
+                description: DevicePluginImage is the device plugin image repository
+                  with an optional tag prefix.
                 minLength: 1
                 type: string
               driverVersion:
@@ -52,7 +52,8 @@ spec:
                   upgrade
                 type: string
               driversImage:
-                description: defines image that includes drivers and firmware blobs
+                description: DriversImage is the driver image repository with an optional
+                  tag prefix.
                 type: string
               imageRepoSecret:
                 description: pull secrets used for pull/setting images used by operator
@@ -69,7 +70,13 @@ spec:
                 type: object
                 x-kubernetes-map-type: atomic
               kshimImage:
-                description: kshim image
+                description: KshimImage is the kshim image repository with an optional
+                  tag prefix.
+                minLength: 1
+                type: string
+              releaseVersion:
+                description: ReleaseVersion is the shared SambaNova release version
+                  used in the component image tags.
                 minLength: 1
                 type: string
               selector:
@@ -79,8 +86,8 @@ spec:
                   enable the GPU device.
                 type: object
               sndImage:
-                description: SNDImage is the image whose default entrypoint starts
-                  the SND application.
+                description: SNDImage is the SND image repository with an optional
+                  tag prefix.
                 minLength: 1
                 type: string
               useInTreeDrivers:
@@ -89,6 +96,7 @@ spec:
             required:
             - devicePluginImage
             - kshimImage
+            - releaseVersion
             - sndImage
             type: object
           status:

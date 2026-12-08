@@ -90,6 +90,21 @@ features do not expose the revision.
 This deployment uses the namespaced NodeFeatureRule API installed in the target
 cluster. `make undeploy` removes the rule as well as the operator deployment.
 
+## DeviceConfig release version
+
+Set `spec.releaseVersion` to a non-empty string shared by the driver, Kshim,
+SND, and device plugin images. The operator appends it to the tag in
+`spec.kshimImage`, `spec.sndImage`, and `spec.devicePluginImage`. With
+`releaseVersion: "1.2.3"`, `registry.example.com/snd` becomes
+`registry.example.com/snd:1.2.3`, and `registry.example.com/snd:ubi9` becomes
+`registry.example.com/snd:ubi9-1.2.3`.
+
+For the kernel module image, the operator also appends `-$KERNEL_VERSION`.
+For example, `spec.driversImage: registry.example.com/driver:ubi9` produces
+`registry.example.com/driver:ubi9-1.2.3-$KERNEL_VERSION`. KMM substitutes the
+target node's kernel version. `spec.driverVersion` continues to select the driver
+source for the KMM build.
+
 ## SND application
 
 For each DeviceConfig, the operator reconciles an owned `snd-<deviceconfig-name>`

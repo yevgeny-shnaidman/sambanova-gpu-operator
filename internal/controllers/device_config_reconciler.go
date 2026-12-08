@@ -135,11 +135,11 @@ func (r *DeviceConfigReconciler) Reconcile(ctx context.Context, devConfig *samba
 		return res, fmt.Errorf("failed to handle device plugin DaemonSet for DeviceConfig: %w", err)
 	}
 	/*
-	logger.Info("start rolling upgrade reconciliation")
-	err = r.helper.handleModuleVersionUpgrade(ctx, devConfig)
-	if err != nil {
-		return res, fmt.Errorf("failed to handle KMM module version upgrade for DeviceConfig: %v", err)
-	}
+		logger.Info("start rolling upgrade reconciliation")
+		err = r.helper.handleModuleVersionUpgrade(ctx, devConfig)
+		if err != nil {
+			return res, fmt.Errorf("failed to handle KMM module version upgrade for DeviceConfig: %v", err)
+		}
 	*/
 
 	return res, nil

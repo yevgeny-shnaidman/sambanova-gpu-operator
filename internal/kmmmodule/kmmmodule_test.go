@@ -45,7 +45,8 @@ var _ = Describe("setKMMModuleLoader", func() {
 		}
 		input := sambanovav1alpha1.DeviceConfig{
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
-				DriversImage: "registry.example.com/sambanova/drivers",
+				ReleaseVersion: "2.0",
+				DriversImage:   "registry.example.com/sambanova/drivers",
 			},
 		}
 
@@ -60,7 +61,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		fmt.Printf("<%s>\n", expectedMod.Spec.ModuleLoader.Container.Modprobe.ModuleName)
 		Expect(len(expectedMod.Spec.ModuleLoader.Container.KernelMappings)).To(Equal(1))
 
-		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com/sambanova/drivers:$KERNEL_VERSION"
+		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com/sambanova/drivers:2.0-$KERNEL_VERSION"
 
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.DockerfileConfigMap.Name = "dockerfile-" + input.Name
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.BuildArgs[0].Value = input.Spec.DriverVersion
@@ -87,7 +88,8 @@ var _ = Describe("setKMMModuleLoader", func() {
 		input := sambanovav1alpha1.DeviceConfig{
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
 				UseInTreeDrivers: false,
-				DriversImage:     "registry.example.com:5000/sambanova/drivers",
+				ReleaseVersion:   "2.0",
+				DriversImage:     "registry.example.com:5000/sambanova/drivers:ubi9",
 				DriverVersion:    "some driver version",
 				Selector:         map[string]string{"some label": "some label value"},
 				ImageRepoSecret:  &v1.LocalObjectReference{Name: "image repo secret name"},
@@ -106,7 +108,7 @@ var _ = Describe("setKMMModuleLoader", func() {
 		Expect(len(expectedMod.Spec.ModuleLoader.Container.KernelMappings)).To(Equal(1))
 
 		expectedMod.Spec.ModuleLoader.Container.Version = input.Spec.DriverVersion
-		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com:5000/sambanova/drivers:$KERNEL_VERSION"
+		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].ContainerImage = "registry.example.com:5000/sambanova/drivers:ubi9-2.0-$KERNEL_VERSION"
 
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.DockerfileConfigMap.Name = "dockerfile-" + input.Name
 		expectedMod.Spec.ModuleLoader.Container.KernelMappings[0].Build.BuildArgs[0].Value = "some driver version"
@@ -134,7 +136,11 @@ var _ = Describe("SetKMMModuleAsDesired", func() {
 		}
 		devConfig := &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: mod.Name, Namespace: mod.Namespace},
-			Spec:       sambanovav1alpha1.DeviceConfigSpec{DevicePluginImage: "registry.example.com/device-plugin:v1"},
+			Spec: sambanovav1alpha1.DeviceConfigSpec{
+				ReleaseVersion:    "2.0",
+				DevicePluginImage: "registry.example.com/device-plugin:v1",
+				DriversImage:      "registry.example.com/drivers",
+			},
 		}
 
 		Expect(NewKMMModule(nil, scheme).SetKMMModuleAsDesired(mod, devConfig)).To(Succeed())

@@ -6,6 +6,8 @@ metadata:
     app.kubernetes.io/managed-by: kustomize
   name: deviceconfig-sample
 spec:
+  releaseVersion: "1.0.0"
+  driversImage: quay.io/yshnaidm/sm-rdu-kmods
   devicePluginImage: quay.io/yshnaidm/sm-device-plugin
   kshimImage: quay.io/yshnaidm/sm-kshim
   sndImage: quay.io/yshnaidm/sm-snd

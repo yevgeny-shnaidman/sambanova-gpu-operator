@@ -27,22 +27,23 @@ var _ = Describe("SetSNDDaemonSetAsDesired", func() {
 		config = &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "accelerators", Namespace: "operator", UID: types.UID("config-uid")},
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
-				SNDImage:   "registry.example.com/snd:v2",
-				KshimImage: "registry.example.com/kshim:v3",
+				ReleaseVersion: "2.0",
+				SNDImage:       "registry.example.com/snd:abi",
+				KshimImage:     "registry.example.com:5000/kshim",
 			},
 		}
 		ds = &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "snd-accelerators", Namespace: config.Namespace}}
 		handler = NewDaemonSet(scheme)
 	})
 
-	It("uses the configured images and the SND image's default entrypoint", func() {
+	It("uses the release-tagged images and the SND image's default entrypoint", func() {
 		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
 		pod := ds.Spec.Template.Spec
 		Expect(pod.InitContainers).To(HaveLen(1))
-		Expect(pod.InitContainers[0].Image).To(Equal(config.Spec.KshimImage))
+		Expect(pod.InitContainers[0].Image).To(Equal("registry.example.com:5000/kshim:2.0"))
 		Expect(pod.Containers).To(HaveLen(1))
 		snd := pod.Containers[0]
-		Expect(snd.Image).To(Equal(config.Spec.SNDImage))
+		Expect(snd.Image).To(Equal("registry.example.com/snd:abi-2.0"))
 		Expect(snd.Command).To(BeEmpty())
 		Expect(snd.Args).To(BeEmpty())
 	})
@@ -146,6 +147,7 @@ var _ = Describe("SetDevicePluginDaemonSetAsDesired", func() {
 		config = &sambanovav1alpha1.DeviceConfig{
 			ObjectMeta: metav1.ObjectMeta{Name: "accelerators", Namespace: "operator", UID: types.UID("config-uid")},
 			Spec: sambanovav1alpha1.DeviceConfigSpec{
+				ReleaseVersion:    "2.0",
 				SNDImage:          "registry.example.com/snd:v2",
 				KshimImage:        "registry.example.com/kshim:v3",
 				DevicePluginImage: "registry.example.com/sambanova-device-plugin:v2",
@@ -177,7 +179,7 @@ var _ = Describe("SetDevicePluginDaemonSetAsDesired", func() {
 		Expect(pod.Containers).To(HaveLen(1))
 		plugin := pod.Containers[0]
 		Expect(plugin.Name).To(Equal("device-plugin"))
-		Expect(plugin.Image).To(Equal(config.Spec.DevicePluginImage))
+		Expect(plugin.Image).To(Equal("registry.example.com/sambanova-device-plugin:v2-2.0"))
 		Expect(plugin.Command).To(BeEmpty())
 		Expect(plugin.Args).To(BeEmpty())
 		Expect(plugin.SecurityContext).NotTo(BeNil())

@@ -28,6 +28,7 @@ import (
 	kmmv1beta1 "github.com/rh-ecosystem-edge/kernel-module-management/api/v1beta1"
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/image"
 )
 
 const (
@@ -80,17 +81,18 @@ func (km *kmmModule) SetKMMModuleAsDesired(mod *kmmv1beta1.Module, devConfig *sa
 }
 
 func setKMMModuleLoader(mod *kmmv1beta1.Module, devConfig *sambanovav1alpha1.DeviceConfig) error {
-	driversImage := devConfig.Spec.DriversImage + ":$KERNEL_VERSION"
+	tagSuffix := devConfig.Spec.ReleaseVersion + "-$KERNEL_VERSION"
+	driversImage := image.WithTagSuffix(devConfig.Spec.DriversImage, tagSuffix)
 
 	mod.Spec.ModuleLoader = &kmmv1beta1.ModuleLoaderSpec{
 		Container: kmmv1beta1.ModuleLoaderContainerSpec{
 			Modprobe: kmmv1beta1.ModprobeSpec{
-				ModuleName:   gpuDriverModuleName,
+				ModuleName: gpuDriverModuleName,
 			},
 			KernelMappings: []kmmv1beta1.KernelMapping{
 				{
-					Regexp:                "^.+$",
-					ContainerImage:        driversImage,
+					Regexp:         "^.+$",
+					ContainerImage: driversImage,
 
 					Build: &kmmv1beta1.Build{
 						DockerfileConfigMap: &v1.LocalObjectReference{

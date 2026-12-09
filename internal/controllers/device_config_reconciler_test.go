@@ -201,7 +201,7 @@ var _ = Describe("finalizeDeviceConfig", func() {
 	pluginNotFound := k8serrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "daemonsets"}, pluginKey.Name)
 	sndKey := types.NamespacedName{Name: "snd-" + devConfigName, Namespace: devConfigNamespace}
 	sndLabels := client.MatchingLabels{
-		"app.kubernetes.io/name":     "snd",
+		"app.kubernetes.io/name":     "sambanova-snd",
 		"app.kubernetes.io/instance": devConfigName,
 	}
 	sndNotFound := k8serrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "daemonsets"}, sndKey.Name)

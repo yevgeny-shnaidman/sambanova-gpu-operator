@@ -11,6 +11,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 )
 
@@ -92,13 +93,19 @@ var _ = Describe("SetSNDDaemonSetAsDesired", func() {
 		Expect(snd.VolumeMounts).To(Equal([]corev1.VolumeMount{{Name: volume.Name, MountPath: "/opt/sambaflow/runtime/kshim_intfc/lib"}}))
 	})
 
-	It("shares the host network for SNML gRPC with cluster DNS", func() {
+	It("shares the host network and probes the SNML loopback port", func() {
 		Expect(handler.SetSNDDaemonSetAsDesired(ds, config)).To(Succeed())
 		pod := ds.Spec.Template.Spec
 		Expect(pod.HostNetwork).To(BeTrue())
 		Expect(pod.DNSPolicy).To(Equal(corev1.DNSClusterFirstWithHostNet))
 		Expect(pod.Containers).To(HaveLen(1))
-		Expect(pod.Containers[0].Ports).To(ContainElement(corev1.ContainerPort{Name: "snml", ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}))
+		snd := pod.Containers[0]
+		Expect(snd.Ports).To(ContainElement(corev1.ContainerPort{Name: "snml", ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}))
+		Expect(snd.ReadinessProbe).NotTo(BeNil())
+		Expect(snd.ReadinessProbe.TCPSocket).To(Equal(&corev1.TCPSocketAction{
+			Host: "127.0.0.1",
+			Port: intstr.FromString("snml"),
+		}))
 	})
 
 	It("uses the dedicated SND service account", func() {

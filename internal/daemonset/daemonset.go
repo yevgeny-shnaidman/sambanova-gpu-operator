@@ -12,12 +12,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
 	sndServiceAccount  = "sambanova-gpu-operator-snd"
+	sndPortName        = "snml"
 	kshimVolumeName    = "kshim-intfc"
 	kshimHostPath      = "/var/opt/sambaflow/runtime/kshim_intfc/lib"
 	kshimRuntimePath   = "/opt/sambaflow/runtime/kshim_intfc/lib"
@@ -82,7 +84,18 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 			SecurityContext:          &corev1.SecurityContext{Privileged: ptr.To(true)},
 			Env:                      []corev1.EnvVar{{Name: "LD_LIBRARY_PATH", Value: kshimRuntimePath}},
 			VolumeMounts:             []corev1.VolumeMount{{Name: kshimVolumeName, MountPath: kshimRuntimePath}},
-			Ports:                    []corev1.ContainerPort{{Name: "snml", ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}},
+			Ports:                    []corev1.ContainerPort{{Name: sndPortName, ContainerPort: 50053, HostPort: 50053, Protocol: corev1.ProtocolTCP}},
+			ReadinessProbe: &corev1.Probe{
+				ProbeHandler: corev1.ProbeHandler{
+					TCPSocket: &corev1.TCPSocketAction{
+						Host: "127.0.0.1",
+						Port: intstr.FromString(sndPortName),
+					},
+				},
+				PeriodSeconds:    5,
+				TimeoutSeconds:   1,
+				FailureThreshold: 3,
+			},
 			Resources: corev1.ResourceRequirements{
 				Requests: corev1.ResourceList{
 					corev1.ResourceCPU: resource.MustParse("10m"),

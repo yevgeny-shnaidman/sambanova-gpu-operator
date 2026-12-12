@@ -6,7 +6,7 @@ import (
 	kmmlabels "github.com/rh-ecosystem-edge/kernel-module-management/pkg/labels"
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
-	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/image"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/utils"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -46,7 +46,10 @@ func NewDaemonSet(scheme *runtime.Scheme) DaemonSetAPI {
 
 // SNDPodLabels identifies the pods for a DeviceConfig's SND DaemonSet.
 func SNDPodLabels(deviceConfigName string) map[string]string {
-	return map[string]string{"app.kubernetes.io/name": "sambanova-snd", "app.kubernetes.io/instance": deviceConfigName}
+	return map[string]string{
+		constants.AppNameLabel:     constants.SNDAppName,
+		constants.AppInstanceLabel: deviceConfigName,
+	}
 }
 
 func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
@@ -63,7 +66,7 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 	pod.ServiceAccountName = sndServiceAccount
 	pod.InitContainers = []corev1.Container{{
 		Name:                     "install-kshim",
-		Image:                    image.WithTagSuffix(devConfig.Spec.KshimImage, devConfig.Spec.ReleaseVersion),
+		Image:                    utils.WithTagSuffix(devConfig.Spec.KshimImage, devConfig.Spec.ReleaseVersion),
 		ImagePullPolicy:          corev1.PullAlways,
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,
@@ -77,7 +80,7 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 	pod.Containers = []corev1.Container{
 		{
 			Name:                     "snd",
-			Image:                    image.WithTagSuffix(devConfig.Spec.SNDImage, devConfig.Spec.ReleaseVersion),
+			Image:                    utils.WithTagSuffix(devConfig.Spec.SNDImage, devConfig.Spec.ReleaseVersion),
 			ImagePullPolicy:          corev1.PullAlways,
 			TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 			TerminationMessagePolicy: corev1.TerminationMessageReadFile,
@@ -123,8 +126,8 @@ func (d *daemonSet) SetSNDDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sa
 // DevicePluginPodLabels identifies the pods for a DeviceConfig's device plugin DaemonSet.
 func DevicePluginPodLabels(deviceConfigName string) map[string]string {
 	return map[string]string{
-		"app.kubernetes.io/name":     "sambanova-device-plugin",
-		"app.kubernetes.io/instance": deviceConfigName,
+		constants.AppNameLabel:     constants.DevicePluginAppName,
+		constants.AppInstanceLabel: deviceConfigName,
 	}
 }
 
@@ -151,7 +154,7 @@ func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devC
 	pod.ServiceAccountName = devicePluginServiceAccount
 	pod.Containers = []corev1.Container{{
 		Name:                     "device-plugin",
-		Image:                    image.WithTagSuffix(devConfig.Spec.DevicePluginImage, devConfig.Spec.ReleaseVersion),
+		Image:                    utils.WithTagSuffix(devConfig.Spec.DevicePluginImage, devConfig.Spec.ReleaseVersion),
 		ImagePullPolicy:          corev1.PullAlways,
 		TerminationMessagePath:   corev1.TerminationMessagePathDefault,
 		TerminationMessagePolicy: corev1.TerminationMessageReadFile,

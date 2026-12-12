@@ -19,11 +19,14 @@ package main
 import (
 	"flag"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/klog/v2/textlogger"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
@@ -83,20 +86,31 @@ func main() {
 
 	options := cfg.ManagerOptions()
 	options.Scheme = scheme
+	podSelector, err := filter.PodReadinessSelector()
+	if err != nil {
+		cmd.FatalError(setupLogger, err, "unable to create pod label selector")
+	}
+	options.Cache.ByObject = map[client.Object]cache.ByObject{
+		&corev1.Pod{}: {Label: podSelector},
+	}
+	// Read node labels directly so consecutive pod events see prior node patches.
+	options.Client.Cache = &client.CacheOptions{
+		DisableFor: []client.Object{&corev1.Node{}},
+	}
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), *options)
 	if err != nil {
 		cmd.FatalError(setupLogger, err, "unable to create manager")
 	}
 
-	client := mgr.GetClient()
-	kmmHandler := kmmmodule.NewKMMModule(client, scheme)
+	kubeClient := mgr.GetClient()
+	kmmHandler := kmmmodule.NewKMMModule(kubeClient, scheme)
 	daemonSetHandler := daemonset.NewDaemonSet(scheme)
-	upgradeHandler := upgrade.NewUpgradeAPI(client)
+	upgradeHandler := upgrade.NewUpgradeAPI(kubeClient)
 
-	filter := filter.New(client)
+	filter := filter.New(kubeClient)
 	dcr := controllers.NewDeviceConfigReconciler(
-		client,
+		kubeClient,
 		kmmHandler,
 		daemonSetHandler,
 		upgradeHandler,
@@ -104,6 +118,11 @@ func main() {
 		scheme)
 	if err = dcr.SetupWithManager(mgr); err != nil {
 		cmd.FatalError(setupLogger, err, "unable to create controller", "name", controllers.DeviceConfigReconcilerName)
+	}
+
+	prr := controllers.NewPodReadinessReconciler(kubeClient)
+	if err = prr.SetupWithManager(mgr); err != nil {
+		cmd.FatalError(setupLogger, err, "unable to create controller", "name", controllers.PodReadinessReconcilerName)
 	}
 
 	ctx := ctrl.SetupSignalHandler()

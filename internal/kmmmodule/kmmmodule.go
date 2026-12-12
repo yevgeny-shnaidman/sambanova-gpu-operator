@@ -28,7 +28,7 @@ import (
 	kmmv1beta1 "github.com/rh-ecosystem-edge/kernel-module-management/api/v1beta1"
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
-	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/image"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/utils"
 )
 
 const (
@@ -82,7 +82,7 @@ func (km *kmmModule) SetKMMModuleAsDesired(mod *kmmv1beta1.Module, devConfig *sa
 
 func setKMMModuleLoader(mod *kmmv1beta1.Module, devConfig *sambanovav1alpha1.DeviceConfig) error {
 	tagSuffix := devConfig.Spec.ReleaseVersion + "-$KERNEL_VERSION"
-	driversImage := image.WithTagSuffix(devConfig.Spec.DriversImage, tagSuffix)
+	driversImage := utils.WithTagSuffix(devConfig.Spec.DriversImage, tagSuffix)
 
 	mod.Spec.ModuleLoader = &kmmv1beta1.ModuleLoaderSpec{
 		Container: kmmv1beta1.ModuleLoaderContainerSpec{

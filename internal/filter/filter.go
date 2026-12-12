@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
@@ -14,6 +15,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/utils"
 )
 
 type Filter struct {
@@ -36,6 +39,38 @@ func (f *Filter) GetNodePredicate() predicate.Predicate {
 			GenericFunc: func(e event.GenericEvent) bool { return false },
 		},
 	)
+}
+
+func PodReadinessSelector() (labels.Selector, error) {
+	requirement, err := labels.NewRequirement(constants.AppNameLabel, selection.In, []string{
+		constants.SNDAppName, constants.DevicePluginAppName,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return labels.NewSelector().Add(*requirement), nil
+}
+
+func PodReadinessEvents() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc: func(e event.CreateEvent) bool {
+			// Existing pods arrive as create events when the cache starts.
+			pod, ok := e.Object.(*corev1.Pod)
+			return ok && utils.PodReadinessComponent(pod) != "" &&
+				(!pod.DeletionTimestamp.IsZero() || (pod.Spec.NodeName != "" && utils.PodReadyCondition(pod) != nil))
+		},
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldPod, oldOK := e.ObjectOld.(*corev1.Pod)
+			pod, newOK := e.ObjectNew.(*corev1.Pod)
+			if !oldOK || !newOK || utils.PodReadinessComponent(pod) == "" {
+				return false
+			}
+			return utils.IsPodReady(oldPod) != utils.IsPodReady(pod) ||
+				(oldPod.DeletionTimestamp.IsZero() && !pod.DeletionTimestamp.IsZero())
+		},
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+	}
 }
 
 // FindDeviceConfigForNodeChange finds the modules that are affected by node changes that result

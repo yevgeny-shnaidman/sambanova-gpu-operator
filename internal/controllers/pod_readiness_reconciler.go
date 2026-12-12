@@ -49,7 +49,7 @@ func (r *PodReadinessReconciler) Reconcile(ctx context.Context, pod *corev1.Pod)
 		} else {
 			configName := pod.Labels[constants.AppInstanceLabel]
 			component := utils.PodReadinessComponent(pod)
-			key := fmt.Sprintf("rdu.operator.sambanova.com/%s.%s.%s.ready", pod.Namespace, configName, component)
+			key := utils.PodReadyNodeLabel(pod.Namespace, configName, component)
 			if !deleting && utils.IsPodReady(pod) {
 				err = r.addNodeLabel(ctx, &node, key)
 			} else {

@@ -167,10 +167,11 @@ var _ = Describe("SetDevicePluginDaemonSetAsDesired", func() {
 		Expect(handler.SetDevicePluginDaemonSetAsDesired(ds, config)).To(Succeed())
 	})
 
-	It("selects its own pods on nodes with the corresponding KMM Module ready label", func() {
+	It("selects its own pods and requires both the KMM Module and SND ready labels on nodes", func() {
 		Expect(metav1.IsControlledBy(ds, config)).To(BeTrue())
 		Expect(ds.Spec.Template.Spec.NodeSelector).To(Equal(map[string]string{
-			"kmm.node.kubernetes.io/operator.accelerators.ready": "",
+			"kmm.node.kubernetes.io/operator.accelerators.ready":         "",
+			"rdu.operator.sambanova.com/operator.accelerators.snd.ready": "",
 		}))
 		selector, err := metav1.LabelSelectorAsSelector(ds.Spec.Selector)
 		Expect(err).NotTo(HaveOccurred())

@@ -134,7 +134,7 @@ func DevicePluginPodLabels(deviceConfigName string) map[string]string {
 func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devConfig *sambanovav1alpha1.DeviceConfig) error {
 	selectorLabels := DevicePluginPodLabels(devConfig.Name)
 	podLabels := maps.Clone(selectorLabels)
-	podLabels["app.kubernetes.io/component"] = "device-plugin"
+	podLabels["app.kubernetes.io/component"] = constants.DevicePluginComponent
 	podLabels["app.kubernetes.io/part-of"] = "sambanova-gpu-operator"
 	if ds.Labels == nil {
 		ds.Labels = make(map[string]string, len(podLabels))
@@ -145,7 +145,8 @@ func (d *daemonSet) SetDevicePluginDaemonSetAsDesired(ds *appsv1.DaemonSet, devC
 
 	pod := &ds.Spec.Template.Spec
 	pod.NodeSelector = map[string]string{
-		kmmlabels.GetKernelModuleReadyNodeLabel(devConfig.Namespace, devConfig.Name): "",
+		kmmlabels.GetKernelModuleReadyNodeLabel(devConfig.Namespace, devConfig.Name):         "",
+		utils.PodReadyNodeLabel(devConfig.Namespace, devConfig.Name, constants.SNDComponent): "",
 	}
 	// SND listens on the node's loopback at 127.0.0.1:50053.
 	pod.HostNetwork = true

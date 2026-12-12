@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"fmt"
+
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -9,12 +11,17 @@ import (
 func PodReadinessComponent(pod *corev1.Pod) string {
 	switch pod.Labels[constants.AppNameLabel] {
 	case constants.SNDAppName:
-		return "snd"
+		return constants.SNDComponent
 	case constants.DevicePluginAppName:
-		return "device-plugin"
+		return constants.DevicePluginComponent
 	default:
 		return ""
 	}
+}
+
+// PodReadyNodeLabel returns the node label for a component of the DeviceConfig.
+func PodReadyNodeLabel(namespace, deviceConfigName, component string) string {
+	return fmt.Sprintf("rdu.operator.sambanova.com/%s.%s.%s.ready", namespace, deviceConfigName, component)
 }
 
 // IsPodReady reports whether the pod's Ready condition is True.

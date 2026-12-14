@@ -5,6 +5,7 @@ kind: Kustomization
 images:
 - name: controller
   newName: quay.io/yshnaidm/sm-gpu-operator
+  newTag: latest
 
 configMapGenerator:
 - files:

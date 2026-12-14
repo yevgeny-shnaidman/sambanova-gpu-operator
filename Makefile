@@ -11,8 +11,8 @@ GIT_COMMIT ?= $(shell git rev-parse --short HEAD)
 # This variable is used to construct full image tags for bundle and catalog images.
 #
 # For example, running 'make bundle-build bundle-push catalog-build catalog-push' will build and push both
-# quay.io/yshnaidm/amd-gpu-operator-bundle:$PROJECT_VERSION and quay.io/yshnaidm/amd-gpu-operator-catalog:$PROJECT_VERSION.
-IMAGE_TAG_BASE ?= quay.io/yshnaidm/sambanova-gpu-operator
+# quay.io/yshnaidm/sm-gpu-operator-bundle:$PROJECT_VERSION and quay.io/yshnaidm/sm-gpu-operator-catalog:$PROJECT_VERSION.
+IMAGE_TAG_BASE ?= quay.io/yshnaidm/sm-gpu-operator
 
 # This is the default tag of all images made by this Makefile.
 IMAGE_TAG ?= latest
@@ -193,29 +193,25 @@ GOBIN=$(PROJECT_DIR)/bin go install $(2) ;\
 }
 endef
 
-OPERATOR_SDK = $(shell pwd)/bin/operator-sdk
+OPERATOR_SDK_VERSION ?= v1.42.0
+OPERATOR_SDK = $(PROJECT_DIR)/bin/operator-sdk-$(OPERATOR_SDK_VERSION)
 .PHONY: operator-sdk
 operator-sdk:
 	@if [ ! -f ${OPERATOR_SDK} ]; then \
 		set -e ;\
 		echo "Downloading ${OPERATOR_SDK}"; \
 		mkdir -p $(dir ${OPERATOR_SDK}) ;\
-		curl -Lo ${OPERATOR_SDK} 'https://github.com/operator-framework/operator-sdk/releases/download/v1.32.0/operator-sdk_linux_amd64'; \
-		chmod +x ${OPERATOR_SDK}; \
+		curl -fsSL -o ${OPERATOR_SDK}.tmp 'https://github.com/operator-framework/operator-sdk/releases/download/$(OPERATOR_SDK_VERSION)/operator-sdk_linux_amd64'; \
+		chmod +x ${OPERATOR_SDK}.tmp; \
+		mv ${OPERATOR_SDK}.tmp ${OPERATOR_SDK}; \
 	fi
 
 .PHONY: bundle
 bundle: operator-sdk manifests kustomize
 	rm -fr ./bundle
-	${OPERATOR_SDK} generate kustomize manifests --apis-dir api
+	${OPERATOR_SDK} generate kustomize manifests --apis-dir api --interactive=false
 	cd config/manager && $(KUSTOMIZE) edit set image controller=$(IMG)
-	cd config/manager-base && $(KUSTOMIZE) edit set image controller=$(IMG)
-	OPERATOR_SDK="${OPERATOR_SDK}" \
-		     BUNDLE_GEN_FLAGS="${BUNDLE_GEN_FLAGS} --extra-service-accounts amd-gpu-operator-kmm-device-plugin,amd-gpu-operator-kmm-module-loader" \
-		     PKG=amd-gpu-operator \
-		     SOURCE_DIR=$(dir $(realpath $(lastword $(MAKEFILE_LIST)))) \
-		     ./hack/generate-bundle
-
+	$(KUSTOMIZE) build config/manifests | ${OPERATOR_SDK} generate bundle $(BUNDLE_GEN_FLAGS)
 	${OPERATOR_SDK} bundle validate ./bundle
 
 .PHONY: bundle-build

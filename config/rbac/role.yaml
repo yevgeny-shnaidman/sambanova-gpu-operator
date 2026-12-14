@@ -57,6 +57,17 @@ rules:
   - patch
   - update
 - apiGroups:
+  - machineconfiguration.openshift.io
+  resources:
+  - machineconfigpools
+  - machineconfigs
+  verbs:
+  - create
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
   - sigs.x-k8s.io
   resources:
   - deviceconfigs

@@ -4,19 +4,31 @@ import (
 	"context"
 	"fmt"
 
+	mcfgv1 "github.com/openshift/api/machineconfiguration/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	sambanovav1alpha1 "github.com/yevgeny-shnaidman/sambanova-gpu-operator/api/v1alpha1"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/constants"
+	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/mcfg"
 	"github.com/yevgeny-shnaidman/sambanova-gpu-operator/internal/utils"
+)
+
+const (
+	currentMachineConfigAnnotation = "machineconfiguration.openshift.io/currentConfig"
+	desiredMachineConfigAnnotation = "machineconfiguration.openshift.io/desiredConfig"
+	machineConfigStateAnnotation   = "machineconfiguration.openshift.io/state"
+	machineConfigStateDone         = "Done"
 )
 
 type Filter struct {
@@ -29,6 +41,15 @@ func New(client client.Client) *Filter {
 	}
 }
 
+type MachineConfigFilter struct {
+	client        client.Reader
+	machineConfig mcfg.MCFG
+}
+
+func NewMachineConfigFilter(kubeClient client.Reader, machineConfig mcfg.MCFG) *MachineConfigFilter {
+	return &MachineConfigFilter{client: kubeClient, machineConfig: machineConfig}
+}
+
 func (f *Filter) GetNodePredicate() predicate.Predicate {
 	return predicate.Or(
 		predicate.LabelChangedPredicate{},
@@ -39,6 +60,103 @@ func (f *Filter) GetNodePredicate() predicate.Predicate {
 			GenericFunc: func(e event.GenericEvent) bool { return false },
 		},
 	)
+}
+
+// AppliedMachineConfig returns the rendered config the machine config daemon
+// reports as fully applied. An empty result means the node is still waiting.
+func AppliedMachineConfig(node *corev1.Node) string {
+	current := node.Annotations[currentMachineConfigAnnotation]
+	if current == node.Annotations[desiredMachineConfigAnnotation] && node.Annotations[machineConfigStateAnnotation] == machineConfigStateDone {
+		return current
+	}
+	return ""
+}
+
+// MachineConfigNodeEvents accepts updates that report completion of a rendered
+// config. The event mapper checks the DeviceConfig's targets and expected render.
+func MachineConfigNodeEvents() predicate.Predicate {
+	return predicate.Funcs{
+		CreateFunc:  func(event.CreateEvent) bool { return false },
+		DeleteFunc:  func(event.DeleteEvent) bool { return false },
+		GenericFunc: func(event.GenericEvent) bool { return false },
+		UpdateFunc: func(e event.UpdateEvent) bool {
+			oldNode, oldOK := e.ObjectOld.(*corev1.Node)
+			node, newOK := e.ObjectNew.(*corev1.Node)
+			if !oldOK || !newOK {
+				return false
+			}
+			render := AppliedMachineConfig(node)
+			return render != "" && render != AppliedMachineConfig(oldNode)
+		},
+	}
+}
+
+// MachineConfigOwnerRequests routes events for cluster-scoped MCO objects to the
+// DeviceConfig recorded in their ownership annotations.
+func (f *MachineConfigFilter) MachineConfigOwnerRequests(_ context.Context, object client.Object) []reconcile.Request {
+	key, ok := f.machineConfig.OwnerKey(object)
+	if !ok {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: key}}
+}
+
+// MachineConfigNodeHandler routes only the new snapshot of a Node update.
+func (f *MachineConfigFilter) MachineConfigNodeHandler() handler.EventHandler {
+	return handler.Funcs{
+		UpdateFunc: func(ctx context.Context, e event.UpdateEvent, queue workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			node, ok := e.ObjectNew.(*corev1.Node)
+			if !ok {
+				return
+			}
+			for _, request := range f.FindDeviceConfigsForCompletedNode(ctx, node) {
+				queue.Add(request)
+			}
+		},
+	}
+}
+
+// FindDeviceConfigsForCompletedNode finds active DeviceConfigs that target the
+// node and whose managed pool expects the exact render the node has applied.
+func (f *MachineConfigFilter) FindDeviceConfigsForCompletedNode(ctx context.Context, node *corev1.Node) []reconcile.Request {
+	render := AppliedMachineConfig(node)
+	if render == "" {
+		return nil
+	}
+	logger := ctrl.LoggerFrom(ctx).WithValues("node", node.Name)
+	pools := &mcfgv1.MachineConfigPoolList{}
+	if err := f.client.List(ctx, pools); err != nil {
+		logger.Error(err, "list MachineConfigPools for node update")
+		return nil
+	}
+
+	var requests []reconcile.Request
+	for i := range pools.Items {
+		pool := &pools.Items[i]
+		if f.machineConfig.ExpectedRender(pool) != render {
+			continue
+		}
+		key, ok := f.machineConfig.OwnerKey(pool)
+		if !ok {
+			continue
+		}
+		dc := &sambanovav1alpha1.DeviceConfig{}
+		if err := f.client.Get(ctx, key, dc); err != nil {
+			if !apierrors.IsNotFound(err) {
+				logger.Error(err, "get DeviceConfig for node update", "deviceConfig", key)
+			}
+			continue
+		}
+		if !dc.DeletionTimestamp.IsZero() || !f.machineConfig.OwnedBy(pool, dc) || pool.Name != f.machineConfig.PoolName(dc) {
+			continue
+		}
+		targets := f.machineConfig.TargetSelector(dc)
+		if !targets.Matches(labels.Set(node.Labels)) {
+			continue
+		}
+		requests = append(requests, reconcile.Request{NamespacedName: key})
+	}
+	return requests
 }
 
 func PodReadinessSelector() (labels.Selector, error) {

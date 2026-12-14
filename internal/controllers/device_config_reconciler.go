@@ -187,7 +187,7 @@ func (dcrh *deviceConfigReconcilerHelper) setFinalizer(ctx context.Context, devC
 
 	devConfigCopy := devConfig.DeepCopy()
 	controllerutil.AddFinalizer(devConfig, deviceConfigFinalizer)
-	return dcrh.client.Patch(ctx, devConfig, client.MergeFrom(devConfigCopy))
+	return dcrh.client.Patch(ctx, devConfig, client.MergeFromWithOptions(devConfigCopy, client.MergeFromWithOptimisticLock{}))
 }
 
 func (dcrh *deviceConfigReconcilerHelper) finalizeDeviceConfig(ctx context.Context, devConfig *sambanovav1alpha1.DeviceConfig) (ctrl.Result, error) {

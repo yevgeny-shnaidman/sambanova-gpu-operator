@@ -11,30 +11,183 @@
 - docker version 17.03+.
 - kubectl version v1.11.3+.
 - Access to a Kubernetes v1.11.3+ cluster.
-- Node Feature Discovery installed with a namespaced `NodeFeatureRule` CRD and PCI discovery enabled.
 
-### To Deploy on the cluster
-**Build and push your image to the location specified by `IMG`:**
+On OpenShift, follow this order for both deployment methods.
 
-```sh
-make docker-build docker-push IMG=<some-registry>/sambanova-gpu-operator:tag
-```
+1. Install the Node Feature Discovery (NFD) and Kernel Module Management
+   (KMM) Operators. Verify both are running, PCI discovery is enabled, and
+   the namespaced `NodeFeatureRule` CRD is available.
+2. Apply the [NodeFeatureRule](#node-feature-discovery) in the SambaNova
+   GPU Operator namespace and verify that NFD labels the intended workers.
+3. **Only after verifying the labels**, apply the
+   [MachineConfig and MachineConfigPool](#configure-kernel-boot-parameters-on-openshift).
+4. Wait for the pool to finish updating before deploying the SambaNova GPU Operator.
 
-**NOTE:** This image ought to be published in the personal registry you specified.
-And it is required to have access to pull the image from the working environment.
-Make sure you have the proper permission to the registry if the above commands don’t work.
+### Apply the NodeFeatureRule
 
-**Install the CRDs into the cluster:**
-
-```sh
-make install
-```
-
-**Deploy the Manager to the cluster with the image specified by `IMG`:**
+From the repository root, check your cluster context and create the operator namespace.
 
 ```sh
-make deploy IMG=<some-registry>/sambanova-gpu-operator:tag
+oc config current-context
+oc create namespace sambanova-gpu-operator --dry-run=client -o yaml | oc apply -f -
 ```
+
+Choose the command for your deployment method. For **Make**, use the same
+name prefix as `config/default` so `make deploy` reapplies the existing rule.
+
+```sh
+sed 's/^  name: gpu-label-nfd-rule$/  name: sambanova-gpu-operator-gpu-label-nfd-rule/' config/nfd/nodefeaturerule.yaml | oc apply -f -
+```
+
+For **OLM**, apply the standalone rule.
+
+```sh
+oc apply -n sambanova-gpu-operator -k config/nfd
+```
+
+The MachineConfigPool uses both labels below to select nodes. Wait until
+the command lists the intended GPU workers before continuing.
+
+```sh
+oc get nodes -l 'node-role.kubernetes.io/worker=,feature.node.kubernetes.io/sambanova-gpu=true'
+```
+
+### Configure kernel boot parameters on OpenShift
+
+SambaNova recommends the following kernel arguments for GPU workers.
+Use `iommu=off` on all CPU vendors and `module.sig_enforce=1` only
+with signed builds.
+
+**Replace `<N>` before applying this YAML.** For each host, divide its RAM
+in GB by 3, round down to a whole number, and cap the result at 512.
+For example, a worker with 768 GB of RAM needs `hugepages=256`.
+
+All workers in the pool receive
+the same kernel arguments. If hosts require different page counts, use
+separate pools with distinct selectors and a matching MachineConfig for
+each count.
+
+```yaml
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfig
+metadata:
+  name: 99-sambanova-gpu-hugepages
+  labels:
+    machineconfiguration.openshift.io/role: sambanova-gpu
+spec:
+  kernelArguments:
+    - "transparent_hugepage=never"
+    - "default_hugepagesz=1G"
+    - "hugepagesz=1G"
+    - "hugepages=<N>"
+    - "vfio-pci.disable_idle_d3=1"
+    - "pcie_ports=native"
+    - "iommu=off"
+    - "module.sig_enforce=1"
+---
+apiVersion: machineconfiguration.openshift.io/v1
+kind: MachineConfigPool
+metadata:
+  name: sambanova-gpu
+spec:
+  machineConfigSelector:
+    matchExpressions:
+      - key: machineconfiguration.openshift.io/role
+        operator: In
+        values:
+          - worker
+          - sambanova-gpu
+  nodeSelector:
+    matchLabels:
+      node-role.kubernetes.io/worker: ""
+      feature.node.kubernetes.io/sambanova-gpu: "true"
+```
+
+Save the completed YAML above as `sambanova-kernel.yaml` and apply it.
+Before deploying the operator, verify that the pool includes the expected
+workers, `UPDATED` is `True`, and `UPDATING` and `DEGRADED` are `False`.
+
+```sh
+oc apply -f sambanova-kernel.yaml
+oc get mcp sambanova-gpu
+```
+
+### Deploy the operator
+
+Run these commands from the repository root. Check the current Kubernetes
+context and set `IMG` to the operator image you already built and pushed.
+Replace the example with an image your cluster can pull.
+
+```sh
+kubectl config current-context
+IMG=quay.io/my-org/sambanova-gpu-operator:v0.0.1
+```
+
+Choose one installation method per cluster.
+
+#### 1. Deploy directly with Make
+
+```sh
+make deploy IMG="$IMG"
+```
+
+This applies `config/default`, including the namespace, DeviceConfig CRD,
+RBAC, manager configuration, controller Deployment, and NodeFeatureRule.
+The CRD is included, so you can skip `make install`.
+
+#### 2. Deploy an OLM bundle
+
+This method requires Operator Lifecycle Manager (OLM) on the cluster.
+Choose a bundle repository you can push to and the cluster can pull from.
+The bundle references the operator image in `IMG`.
+
+```sh
+VERSION=0.0.1
+BUNDLE_IMG="quay.io/my-org/sambanova-gpu-operator-bundle:v$VERSION"
+make bundle IMG="$IMG" PROJECT_VERSION="$VERSION"
+make bundle-build BUNDLE_IMG="$BUNDLE_IMG"
+docker push "$BUNDLE_IMG"
+```
+
+`make bundle` downloads the pinned Operator SDK and validates the bundle.
+Use the `sambanova-gpu-operator` namespace because the bundled RoleBindings
+reference service accounts there. The generated bundle omits the
+NodeFeatureRule, so keep the rule applied during setup.
+
+```sh
+./bin/operator-sdk-v1.42.0 run bundle "$BUNDLE_IMG" \
+  --namespace sambanova-gpu-operator --install-mode AllNamespaces --timeout 5m
+kubectl get csv -n sambanova-gpu-operator
+```
+
+Check that the `sambanova-gpu-operator` ClusterServiceVersion reaches
+the `Succeeded` phase.
+
+#### Verify either deployment
+
+```sh
+kubectl rollout status -n sambanova-gpu-operator deployment/sambanova-gpu-operator-controller-manager
+```
+
+On OpenShift, use the following command to check the rule in the operator's
+namespace. Replace `kubeconfig` with the path to your cluster configuration.
+
+```sh
+KUBECONFIG=kubeconfig oc get nodefeaturerules -n sambanova-gpu-operator
+```
+
+Example output after `make deploy` (the age will vary):
+
+```text
+NAME                                        AGE
+sambanova-gpu-operator-gpu-label-nfd-rule   15d
+```
+
+For the bundle installation, expect `gpu-label-nfd-rule` in the same
+namespace. Applying `config/nfd` directly skips the name prefix added by
+`config/default`.
+
+#### Manager configuration
 
 Manager settings are read from `config/manager/controller_manager_config.yaml`.
 Kustomize generates a ConfigMap from this file, mounts it at
@@ -42,41 +195,64 @@ Kustomize generates a ConfigMap from this file, mounts it at
 `--config`. It configures health probes on `:8081`, metrics on
 `127.0.0.1:8080`, and leader election. Metrics are available only inside the pod;
 the default deployment does not expose a metrics Service. After editing the
-configuration, run `make deploy` again. The ConfigMap name includes a content
-hash, so configuration changes trigger a rollout.
+configuration, redeploy with the same `IMG` or publish an updated bundle.
+The ConfigMap name includes a content hash, so changes trigger a rollout.
 
-> **NOTE**: If you encounter RBAC errors, you may need to grant yourself cluster-admin
-privileges or be logged in as admin.
+#### Create a DeviceConfig
 
-**Create instances of your solution**
-You can apply the samples (examples) from the config/sample:
+Review the sample values in `config/samples` before applying them.
 
 ```sh
 kubectl apply -n sambanova-gpu-operator -k config/samples/
 ```
 
->**NOTE**: Ensure that the samples has default values to test it out.
+### Uninstall the operator
 
-### To Uninstall
-**Delete the instances (CRs) from the cluster:**
+If you applied the sample, remove it first.
 
 ```sh
 kubectl delete -n sambanova-gpu-operator -k config/samples/
 ```
 
-**Delete the APIs(CRDs) from the cluster:**
-
-```sh
-make uninstall
-```
-
-**UnDeploy the controller from the cluster:**
+For a direct deployment, the following command deletes the namespace and
+the DeviceConfig CRD, including its instances. Check for other workloads
+in the namespace and back up any resources you need before proceeding.
 
 ```sh
 make undeploy
 ```
 
+For an OLM installation, remove the operator and the separately applied rule.
+Use `--delete-all=false` to retain the CRD and OperatorGroup.
+
+```sh
+./bin/operator-sdk-v1.42.0 cleanup sambanova-gpu-operator -n sambanova-gpu-operator --delete-all=false
+kubectl delete -k config/nfd
+```
+
 ## Node Feature Discovery
+
+The [NodeFeatureRule manifest](config/nfd/nodefeaturerule.yaml) contains the following rule.
+
+```yaml
+apiVersion: nfd.k8s-sigs.io/v1alpha1
+kind: NodeFeatureRule
+metadata:
+  name: gpu-label-nfd-rule
+  namespace: sambanova-gpu-operator
+  labels:
+    app.kubernetes.io/name: sambanova-gpu-operator
+spec:
+  rules:
+  - name: sambanova-gpu
+    labels:
+      feature.node.kubernetes.io/sambanova-gpu: "true"
+    matchFeatures:
+    - feature: pci.device
+      matchExpressions:
+        vendor: {op: In, value: ["1e0d"]}
+        device: {op: In, value: ["0005"]}
+```
 
 `make deploy` includes `config/nfd` through the default Kustomize overlay, creating
 the `sambanova-gpu-operator-gpu-label-nfd-rule` NodeFeatureRule in the
@@ -166,29 +342,7 @@ KMM then removes the DaemonSets it previously managed.
 
 ## Project Distribution
 
-Following the options to release and provide this solution to the users.
-
-### By providing a bundle with all YAML files
-
-1. Build the installer for the image built and published in the registry:
-
-```sh
-make build-installer IMG=<some-registry>/sambanova-gpu-operator:tag
-```
-
-**NOTE:** The makefile target mentioned above generates an 'install.yaml'
-file in the dist directory. This file contains all the resources built
-with Kustomize, which are necessary to install this project without its
-dependencies.
-
-2. Using the installer
-
-Users can just run 'kubectl apply -f <URL for YAML BUNDLE>' to install
-the project, i.e.:
-
-```sh
-kubectl apply -f https://raw.githubusercontent.com/<org>/sambanova-gpu-operator/<tag or branch>/dist/install.yaml
-```
+For an OLM bundle, follow [Deploy an OLM bundle](#2-deploy-an-olm-bundle).
 
 ### By providing a Helm Chart
 
